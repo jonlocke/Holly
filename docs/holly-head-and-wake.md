@@ -50,6 +50,11 @@ Built for holly-test first (14 Dec 2026). Live Holly is unchanged until Jon appr
 - **Greeting after a bare "Hey Holly":** Holly says one of 8 short greetings (no repeat of the last one) through the page's existing TTS endpoint, then the listening tone plays and she listens for the question. If the question is in the same clip, no greeting is spoken. Greeting clips are prefetched and cached once per session (on first wake, or on load with ?wake=1). The wake detector stays paused while she speaks.
 - **Thinking fillers:** once a question is captured (wake flow or normal mic), if no reply audio has started within about 700 ms, Holly says one short filler from a list of 8 (no repeat of the last), cached per session. At most one per question. Reply audio that arrives while a filler plays is queued right after it. She looks at camera during the filler and goes into the thinking look afterwards. Actions > "Thinking fillers on/off" toggles it (stored in localStorage, default on).
 
+## v3c changes (14 Dec 2026)
+
+- **No caret/cursor on the head:** the in-page avatar sits inside the focusable `<button id="avatar-theme-toggle">`, so a click on the head focused that button (and left the chat box's caret state behind in some cases). The button now has `tabindex="-1"`, and the head button, avatar stage and kiosk get `user-select: none`, `caret-color: transparent` and `outline: none`. On pointerdown/click on the head or kiosk, focus is removed from the head and from the chat box if it was focused, and any page selection is cleared. Clicking the chat box still focuses it as before.
+- **Kiosk pointer auto-hide:** in kiosk mode the mouse pointer is hidden (`cursor: none`) after about 2 s without movement and comes back as soon as the mouse moves. Check: `node tools/holly-head/cursor_check.js https://holly.tail967e3e.ts.net/test/`.
+
 ## Wake word
 
 - Opt-in: the **Hey Holly** button in the top bar, or **Actions > Hey Holly on/off**. When the mic is on, a red pulsing dot shows; in the kiosk view the label turns red.

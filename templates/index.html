@@ -33,6 +33,12 @@ body.holly-kiosk-open { overflow: hidden; }
 /* head view: no text selection, no long-press callout, no tap flash */
 .holly-kiosk, .holly-kiosk *, .holly-avatar-stage.is-head, .holly-avatar-stage.is-head * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .holly-kiosk canvas, .holly-avatar-stage.is-head canvas { -webkit-user-drag: none; }
+/* v3c: no text caret, no focus ring on the head (in-page avatar button and kiosk) */
+#avatar-theme-toggle, #avatar-theme-toggle *, .holly-avatar-stage, .holly-avatar-stage *, .holly-kiosk, .holly-kiosk canvas, #holly-kiosk-caption {
+    -webkit-user-select: none; user-select: none; caret-color: transparent; outline: none; -webkit-tap-highlight-color: transparent;
+}
+#avatar-theme-toggle:focus, #avatar-theme-toggle:focus-visible, .holly-kiosk:focus, .holly-kiosk canvas:focus { outline: none; box-shadow: none; }
+.holly-kiosk.holly-cursor-hidden, .holly-kiosk.holly-cursor-hidden * { cursor: none !important; }
 .holly-kiosk:fullscreen, .holly-kiosk:-webkit-full-screen { background: #000; }
 </style>
 <!-- HOLLY_HEAD_INLINE -->
@@ -73,7 +79,7 @@ body.holly-kiosk-open { overflow: hidden; }
         <div class="console-field" id="console-field">
             <svg id="wheel-arcs" aria-hidden="true"></svg>
             <div class="console-eye">
-                <button id="avatar-theme-toggle" class="avatar-theme-toggle" type="button" aria-label="Holly">
+                <button id="avatar-theme-toggle" class="avatar-theme-toggle" type="button" aria-label="Holly" tabindex="-1">
                     <div class="holly-avatar-stage is-idle" id="holly-avatar-stage">
                         <canvas id="holly-avatar" class="holly-hal" width="440" height="440" aria-hidden="true"></canvas>
                     </div>
@@ -7167,6 +7173,49 @@ function submitWakePrompt(transcript) {
         if (!n) return;
         ["contextmenu", "selectstart", "dragstart"].forEach((t) => n.addEventListener(t, (e) => { e.preventDefault(); }));
     });
+    /* v3c: clicking/tapping the head must not leave focus (or a text caret) on the head or the chat box */
+    (() => {
+        const headBtn = document.getElementById("avatar-theme-toggle");
+        if (headBtn) headBtn.setAttribute("tabindex", "-1");
+        const isTextEntry = (el) => !!el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.isContentEditable);
+        const blurHead = () => {
+            const a = document.activeElement;
+            if (!a || a === document.body) return;
+            const onHead = (headBtn && (a === headBtn || headBtn.contains(a))) || (hollyKiosk && hollyKiosk.contains(a) && !a.closest(".holly-kiosk-bar"));
+            if (onHead || isTextEntry(a)) { try { a.blur(); } catch (_) {} }
+        };
+        const clearSel = () => { try { const s = getSelection(); if (s && s.rangeCount && !isTextEntry(document.activeElement)) s.removeAllRanges(); } catch (_) {} };
+        [headBtn, hollyKiosk].forEach((n) => {
+            if (!n) return;
+            n.addEventListener("pointerdown", (e) => {
+                if (n === hollyKiosk && e.target && e.target.closest && e.target.closest(".holly-kiosk-bar")) return;
+                const a = document.activeElement;
+                if (isTextEntry(a)) { try { a.blur(); } catch (_) {} }
+            }, { passive: true });
+            n.addEventListener("click", (e) => {
+                if (n === hollyKiosk && e.target && e.target.closest && e.target.closest(".holly-kiosk-bar")) return;
+                blurHead(); clearSel();
+                setTimeout(() => { blurHead(); clearSel(); }, 0);
+            });
+            n.addEventListener("focusin", (e) => {
+                if (n === hollyKiosk && e.target && e.target.closest && e.target.closest(".holly-kiosk-bar")) return;
+                if (e.target && e.target !== document.body) { try { e.target.blur(); } catch (_) {} }
+            });
+        });
+        /* kiosk: hide the mouse pointer after ~2 s without movement, show it again on movement */
+        if (hollyKiosk) {
+            let hideT = 0;
+            const show = () => {
+                hollyKiosk.classList.remove("holly-cursor-hidden");
+                clearTimeout(hideT);
+                if (!hollyKiosk.hidden) hideT = setTimeout(() => { if (!hollyKiosk.hidden) hollyKiosk.classList.add("holly-cursor-hidden"); }, 2000);
+            };
+            ["mousemove", "pointermove", "pointerdown", "wheel"].forEach((t) => hollyKiosk.addEventListener(t, show, { passive: true }));
+            hollyKiosk.addEventListener("mouseleave", () => { clearTimeout(hideT); hollyKiosk.classList.remove("holly-cursor-hidden"); });
+            new MutationObserver(() => { if (hollyKiosk.hidden) { clearTimeout(hideT); hollyKiosk.classList.remove("holly-cursor-hidden"); } else show(); })
+                .observe(hollyKiosk, { attributes: true, attributeFilter: ["hidden"] });
+        }
+    })();
     HollyFS.sync();
     setHollyAvatarMode(hollyAvatarMode);
     const fillerBtn = document.getElementById("filler-toggle-btn");
