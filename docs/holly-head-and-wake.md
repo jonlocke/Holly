@@ -15,7 +15,7 @@ Built for holly-test first (14 Dec 2026). Live Holly is unchanged until Jon appr
 ### Runtime (templates/index.html, HollyHead)
 
 - Lip sync: the reply audio already runs through the page's Web Audio AnalyserNode. Each frame, RMS (normalised against a decaying peak) sets how open the mouth is, and 150-900 / 900-2400 / 2400-6000 Hz band energies pick the viseme. A 70 ms hold and a 60 ms crossfade are applied. The mouth closes when the audio ends.
-- Expressions (neutral, gentle smile, raised brows, concentration frown, wry half-smile) are weights that ease towards their targets, so they blend smoothly. Triggers:
+- Expressions (soft resting smile by default, gentle smile, raised brows, concentration frown, wry half-smile) are weights that ease towards their targets, so they blend smoothly. Triggers:
   - Smile at a greeting (the user's or Holly's), and at the end of a reply.
   - Brows up when the user asks a question ("?"), and when Holly's reply is a question (at its start and when it ends).
   - Thinking face (frown, lowered lids, glance up and to one side, slight head tilt) while the pose is "thinking", i.e. while the reply is awaited. It settles when she starts speaking.
@@ -36,6 +36,13 @@ Built for holly-test first (14 Dec 2026). Live Holly is unchanged until Jon appr
 - Add to Home Screen: Holly serves /manifest.webmanifest (display "fullscreen", black theme) and an icon at /holly-icon.png, and the page has the apple-mobile-web-app-capable, mobile-web-app-capable and black status-bar meta tags, so the installed app opens full screen on iPad and Android/Chromium.
 - The head view disables text selection, the long-press callout, the context menu and tap highlights.
 
+## v3 changes (14 Dec 2026)
+
+- Resting expression is a soft, pleasant smile: the neutral and smile mouth families are blended (weight 0.5), with a slight warmth around the eyes (lower lids lifted a little). Lips stay closed, no teeth. The gentle smile expression goes further (about 0.85) but stays restrained.
+- While speaking the mouth shifts further toward the smile family (about 0.68) so she looks friendly while talking. The thinking expression uses the plain neutral mouth plus the frown.
+- The dark taper at the lip corners of open shapes is slightly shorter.
+- Motion is organic: drift, sway and breathing come from layered sines at unrelated frequencies with slowly wandering amplitude; head pose moves on damped springs (slight overshoot and settle) instead of tweens; glance and tilt timing and amplitude are randomised; the eyes move first and the head follows 140-380 ms later with a smaller move; speech adds small nods and bobs on loudness onsets; about 30% of gaze shifts are followed by a blink. Draw cost stays well under 1 ms per frame.
+
 ## Wake word
 
 - Opt-in: the **Hey Holly** button in the top bar, or **Actions > Hey Holly on/off**. When the mic is on, a red pulsing dot shows; in the kiosk view the label turns red.
@@ -46,6 +53,7 @@ Built for holly-test first (14 Dec 2026). Live Holly is unchanged until Jon appr
   - On a match it beeps and strips the wake phrase. If two or more words follow, they're sent as the prompt; otherwise the normal mic flow records the question.
 - Holly can't wake herself: listening pauses while TTS plays (plus 0.9 s afterwards), while the mic is recording, and while a reply is streaming.
 - The normal Mic button also strips a leading "Hey Holly".
+- Non-speech transcripts: Whisper's non-speech tokens ([BLANK_AUDIO], [ Silence ], (silence), [MUSIC], [NOISE], (inaudible), *...*, and any bracketed, parenthesised or starred span) are stripped before matching or submitting. The wake path never acts unless the wake phrase matched in the cleaned transcript. VAD clips are only sent to STT if at least 420 ms were voiced and the voiced RMS is at least 0.009 (gentle, quiet speech still passes). After the wake phrase, if the follow-up question comes back blank or has fewer than 2 real words, a soft "didn't catch that" tone plays and Holly listens again (up to 3 tries) instead of submitting. A blank transcript from the normal mic is not submitted either.
 
 ## uConsole (CM4/CM5, 5" 1280x720, Chromium)
 

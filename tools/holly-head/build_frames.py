@@ -49,7 +49,7 @@ def lens(x, w=1.0, p=0.8):
 def mouth(src, a=0.0, s=1.0, press=0.0, teeth_top=0.0, teeth_bot=0.0, tongue=0.0, tuck=0.0):
     seam = lip_seam(xx)
     below = yy >= seam
-    lw = lens(xx, 1.12)
+    lw = lens(xx, 1.00, 1.05)
     g = np.interp(yy - seam, [0, 40, 120], [1.0, 0.45, 0.0])
     wjaw = np.exp(-((xx - CX) / 125.0) ** 2) * s01((yy - seam) / 30.0) * (1 - s01((yy - 610) / 90.0))
     D = np.where(below, a * (0.75 * lw * g + 0.32 * wjaw), 0.0)
@@ -65,7 +65,7 @@ def mouth(src, a=0.0, s=1.0, press=0.0, teeth_top=0.0, teeth_bot=0.0, tongue=0.0
     out = cv2.remap(src, map_x.astype(np.float32), map_y.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
     if a > 0.5:
         xs = xx[0]
-        h = (0.75 * a * lens(xs, 1.12) - tuck).clip(0, None)
+        h = (0.75 * a * lens(xs, 0.99, 1.05) - tuck).clip(0, None)
         top = lip_seam(xs) + 0.10 * a * lens(xs, 1.0, 1.0) * -1
         top = np.broadcast_to(top, (H, W)); h2 = np.broadcast_to(h, (H, W))
         width = HALFW * 1.02 * s
@@ -129,12 +129,12 @@ def corner_warp(src, up_l=0.0, up_r=0.0, out_l=0.0, out_r=0.0):
 
 FAMILIES = {
     "n": None,
-    "s": dict(up_l=7.5, up_r=7.5, out_l=4.0, out_r=4.0),
-    "w": dict(up_l=1.5, up_r=9.5, out_l=0.5, out_r=3.5),
+    "s": dict(up_l=9.5, up_r=9.5, out_l=4.5, out_r=4.5),
+    "w": dict(up_l=1.5, up_r=8.5, out_l=0.5, out_r=3.0),
 }
 
 # ---------------------------------------------------------------- eyes
-def eyes_lids(base, close=0.0, wide=0.0):
+def eyes_lids(base, close=0.0, wide=0.0, warm=0.0):
     map_x, map_y = xx.copy(), yy.copy()
     for e in EYES:
         ex = (xx - e["cx"]) / e["hw"]
@@ -151,6 +151,16 @@ def eyes_lids(base, close=0.0, wide=0.0):
             cy = (e["top"] + e["bot"]) / 2
             wy = 1 - s01((np.abs(yy - cy) - 18) / 30.0)
             map_y = map_y - (yy - cy) * (1 - 1 / (1 + 0.16 * wide)) * wy * wx
+    if warm:
+        for e in EYES:
+            ex = (xx - e["cx"]) / e["hw"]
+            wx = 1 - s01((np.abs(ex) - 0.95) / 0.35)
+            bot_c = e["bot"] - 4.0 * ex ** 2
+            lo = bot_c + 13.0
+            band = (yy >= bot_c - 2) & (yy <= lo)
+            srcy = bot_c - 2 + (yy - (bot_c - 2)) * (lo - bot_c + 2 + 3.2 * warm) / (lo - bot_c + 2)
+            srcy = lo - (lo - yy) * (lo - bot_c + 2) / (lo - bot_c + 2 - 5.5 * warm)
+            map_y = np.where(band, map_y * (1 - wx) + srcy * wx, map_y)
     out = cv2.remap(base, map_x.astype(np.float32), map_y.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
     if close >= 0.95:
         for e in EYES:
@@ -206,7 +216,7 @@ def gaze_img(src, dx, dy):
     return out
 
 GAZE = {"l": (-10, 0), "r": (10, 0), "u": (0, -5), "ul": (-9, -5), "ur": (9, -5)}
-LIDS = {"half": dict(close=0.55), "wide": dict(wide=1.0), "low": dict(close=0.2)}
+LIDS = {"half": dict(close=0.55), "wide": dict(wide=1.0), "low": dict(close=0.2), "warm": dict(warm=1.0)}
 
 # ---------------------------------------------------------------- brows
 def brow_warp(src, lift=(0.0, 0.0), inner_extra=(0.0, 0.0), squeeze=0.0):
@@ -267,8 +277,6 @@ files = ["base.jpg"]
 for fam, cw in FAMILIES.items():
     src = img0 if cw is None else corner_warp(img0, **cw)
     for v, p in VISEMES.items():
-        if fam == "n" and v == "rest":
-            continue                       # neutral rest is the base itself
         nm = "m-%s-%s.webp" % (fam, v)
         save_patch(nm, mouth(src, **p), am, MOUTH_BOX); files.append(nm)
 for g, (dx, dy) in list(GAZE.items()):

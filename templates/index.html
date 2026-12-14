@@ -4825,7 +4825,30 @@ async function submitRecordedSpeech(speechBlob, { filename = "speech.wav", autoS
             throw new Error(payload?.error || "Speech-to-text failed.");
         }
 
-        const transcript = HollyWake.stripWake(String(payload?.text || "").trim());
+        const cleanedText = cleanTranscript(String(payload?.text || ""));
+        const followUp = wakeFollowUp;
+        wakeFollowUp = null;
+        if (followUp && followUp.matched) {
+            /* the question after "Hey Holly": blank or under 2 real words -> soft beep, keep listening, submit nothing */
+            const q = HollyWake.stripWake(cleanedText);
+            if (realWordCount(q) < 2) {
+                HollyWake.softBeep();
+                setMicStatus("Sorry, I didn\u2019t catch that. Ask your question\u2026");
+                if (followUp.tries < 2 && HollyWake.state.enabled) {
+                    wakeFollowUp = { matched: true, tries: followUp.tries + 1 };
+                    HollyHead.setListening(true);
+                    setTimeout(() => { if (wakeFollowUp && !isMicRecording && !hollyHalSpeaking) startMicrophone(); }, 700);
+                } else {
+                    HollyHead.setListening(false);
+                }
+                return;
+            }
+        }
+        if (isBlankTranscript(cleanedText)) {
+            setMicStatus("No speech detected.");
+            return;
+        }
+        const transcript = HollyWake.stripWake(cleanedText);
         if (!transcript) {
             setMicStatus("No speech detected.");
             return;
@@ -6087,9 +6110,11 @@ const HOLLY_HEAD_BASE_URL = "{{ url_for('static', filename='holly-head/') }}";
    frame. Runtime = a handful of 2D drawImage calls per frame, capped at 30 fps
    (no ML, no WebGL), so it runs on a Pi CM4/CM5-class board. */
 const HollyHead = (() => {
-    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.jpg", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
+    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.jpg", "m-n-rest.webp", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-l-warm.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-r-warm.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-u-warm.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ul-warm.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-ur-warm.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-c-warm.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
     const VISEMES = ["rest", "mbp", "slight", "ah", "eh", "ee", "oh", "oo", "fv", "ss", "th", "smile"];
-    const VIEW_DROP = 0.10;               /* head sits ~10% of the viewport height lower */
+    const VIEW_DROP = 0.10;
+    const REST_SMILE = 0.5;     /* soft resting smile: blend of the neutral and smile mouth families */
+    const SPEAK_SMILE = 0.68;    /* speaking shifts further toward the smile family */               /* head sits ~10% of the viewport height lower */
     const imgs = {};
     let loaded = 0;
     let total = 0;
@@ -6102,6 +6127,8 @@ const HollyHead = (() => {
         key: "c-open", prevKey: "c-open", keySince: 0, keyFade: 90,
         blinkAt: 0, blinkStart: -1, dbl: false, lid: "open",
         head: { rot: 0, tx: 0, ty: 0, yaw: 0 }, idleHead: { rot: 0, tx: 0 }, nextHead: 0, nextMicro: 0, nextIdleMicro: 0,
+        sp: { rot: { x: 0, v: 0 }, tx: { x: 0, v: 0 }, ty: { x: 0, v: 0 }, yaw: { x: 0, v: 0 } }, nod: { x: 0, v: 0 }, bob: { x: 0, v: 0 },
+        drift: { x: 0, y: 0, r: 0, b: 0 }, headGaze: "c", gazeChangedAt: -1e9, followDelay: 200, followAmt: 0.6, lvAvg: 0, lastOnset: 0, speakW: 0,
         wasSpeaking: false, pending: null, lastReplyQuestion: false, lastT: 0, forced: null, eyes: "open",
     };
     let freq = null;
@@ -6218,13 +6245,14 @@ const HollyHead = (() => {
         if (speaking && !st.wasSpeaking) onSpeakStart(now);
         if (!speaking && st.wasSpeaking) onSpeakEnd(now);
         st.wasSpeaking = speaking;
+        st.speakW += ((speaking ? 1 : 0) - st.speakW) * (1 - Math.exp(-dt / 0.25));
         if (mood !== st.mood) {
             st.mood = mood;
             st.nextSaccade = now + rnd(100, 500);
             if (mood === "think") st.thinkGaze = Math.random() < 0.5 ? "ur" : "ul";
         }
         const F = st.forced;
-        /* expression targets */
+        /* expression targets (smile is an extra smile on top of the soft resting smile) */
         const T = { smile: 0, up: 0, frown: 0, wry: 0 };
         if (F && F.E) {
             Object.assign(T, F.E);
@@ -6249,7 +6277,8 @@ const HollyHead = (() => {
             const rate = 1 - Math.exp(-dt / (T[k] > st.E[k] ? 0.12 : 0.28));
             st.E[k] += (T[k] - st.E[k]) * rate;
         });
-        /* gaze */
+        /* ---- gaze: randomised timing, eyes lead, head follows later ---- */
+        let gazeChanged = false;
         if (F && F.gaze) {
             st.gaze = F.gaze;
         } else if (mood === "listen") {
@@ -6257,23 +6286,31 @@ const HollyHead = (() => {
         } else if (reduced) {
             st.gaze = "c";
         } else if (now >= st.nextSaccade) {
+            const before = st.gaze;
             if (mood === "think") {
                 st.gaze = pick([[st.thinkGaze, 3], ["u", 1], [st.thinkGaze === "ur" ? "ul" : "ur", 0.7]]);
-                st.nextSaccade = now + rnd(1300, 2900);
+                st.nextSaccade = now + rnd(1200, 3100);
             } else if (mood === "speak") {
-                if (st.gaze === "c") { st.gaze = Math.random() < 0.4 ? pick([["l", 1], ["r", 1], ["u", 1.2], ["ul", 0.6], ["ur", 0.6]]) : "c"; st.nextSaccade = now + (st.gaze === "c" ? rnd(1800, 3800) : rnd(350, 800)); }
-                else { st.gaze = "c"; st.nextSaccade = now + rnd(1800, 4200); }
+                if (st.gaze === "c") { st.gaze = Math.random() < 0.4 ? pick([["l", 1], ["r", 1], ["u", 1.2], ["ul", 0.6], ["ur", 0.6]]) : "c"; st.nextSaccade = now + (st.gaze === "c" ? rnd(1600, 4200) : rnd(320, 850)); }
+                else { st.gaze = "c"; st.nextSaccade = now + rnd(1700, 4500); }
             } else {
                 const g = pick([["c", 3.2], ["l", 1.2], ["r", 1.2], ["u", 0.8], ["ul", 1], ["ur", 1]]);
-                st.gaze = g;
-                st.nextSaccade = now + (g === "c" ? rnd(1400, 3600) : rnd(900, 2300));
+                st.gaze = g === before && g !== "c" ? "c" : g;
+                st.nextSaccade = now + (st.gaze === "c" ? rnd(1300, 3800) : rnd(850, 2500));
+            }
+            if (st.gaze !== before) {
+                gazeChanged = true;
+                st.gazeChangedAt = now;
+                st.followDelay = rnd(140, 380);
+                st.followAmt = rnd(0.35, 0.8);
             }
         }
-        /* blink */
+        /* ---- blink: random intervals, sometimes tied to a gaze shift ---- */
         let lid = "open";
         if (F && F.lid) {
             lid = F.lid;
         } else {
+            if (gazeChanged && st.blinkStart < 0 && Math.random() < 0.3 && now > st.blinkAt - 1500) st.blinkAt = now + rnd(20, 90);
             if (st.blinkStart < 0 && now >= st.blinkAt) st.blinkStart = now;
             if (st.blinkStart >= 0) {
                 const t = now - st.blinkStart;
@@ -6298,29 +6335,63 @@ const HollyHead = (() => {
             st.prevKey = st.key; st.key = key; st.keySince = now;
             st.keyFade = (lid === "half" || lid === "closed" || st.prevKey === "closed" || /-half$/.test(st.prevKey)) ? 24 : 90;
         }
-        /* head: gaze-led offsets, idle tilts and turns, thinking tilt, attentive tilt */
-        const gx = { l: -1, r: 1, ul: -1, ur: 1 }[st.gaze] || 0;
-        const gu = st.gaze.indexOf("u") >= 0 ? 1 : 0;
-        const tgt = { rot: 0, tx: gx * 4, ty: -gu * 2, yaw: gx * 0.5 };
+        /* ---- head: gaze follow (delayed, smaller), idle posture shifts, speech nods ---- */
+        const hg = (now - st.gazeChangedAt >= st.followDelay) ? st.gaze : st.headGaze;
+        st.headGaze = hg;
+        const gx = { l: -1, r: 1, ul: -1, ur: 1 }[hg] || 0;
+        const gu = hg.indexOf("u") >= 0 ? 1 : 0;
+        const fa = st.followAmt;
+        const tgt = { rot: 0, tx: gx * 3.2 * fa, ty: -gu * 1.6 * fa, yaw: gx * 0.5 * fa };
         if (!reduced) {
-            if (mood === "think") tgt.rot = (st.thinkGaze === "ur" ? 1 : -1) * 0.035;
-            else if (mood === "listen") tgt.rot = 0.02;
+            if (mood === "think") tgt.rot = (st.thinkGaze === "ur" ? 1 : -1) * 0.032;
+            else if (mood === "listen") tgt.rot = 0.018;
             else if (mood === "idle") {
                 if (now >= st.nextHead) {
-                    if (st.idleHead.rot || st.idleHead.tx) { st.idleHead = { rot: 0, tx: 0 }; st.nextHead = now + rnd(3500, 8000); }
+                    if (st.idleHead.rot || st.idleHead.tx) { st.idleHead = { rot: 0, tx: 0 }; st.nextHead = now + rnd(3200, 8500); }
                     else {
                         const sd = Math.random() < 0.5 ? -1 : 1;
-                        st.idleHead = { rot: sd * rnd(0.025, 0.05), tx: sd * rnd(-4, 9) };
-                        st.nextHead = now + rnd(2200, 4200);
+                        st.idleHead = { rot: sd * rnd(0.02, 0.048), tx: sd * rnd(-3, 8) };
+                        st.nextHead = now + rnd(2000, 4600);
                     }
                 }
                 tgt.rot += st.idleHead.rot; tgt.tx += st.idleHead.tx;
-            } else if (mood === "speak") {
-                tgt.rot += Math.sin(now / 1000 * 0.9) * 0.012;
             }
+            /* speech-driven nods/bobs: emphasis = a rise in loudness above the recent average */
+            const lv = speaking ? (st.norm || 0) : 0;
+            st.lvAvg += (lv - st.lvAvg) * (1 - Math.exp(-dt / 0.35));
+            const onset = lv - st.lvAvg;
+            if (speaking && onset > 0.2 && now - st.lastOnset > 230) {
+                st.lastOnset = now;
+                st.nod.v += rnd(0.05, 0.11) * Math.min(1, onset * 2.2) * (Math.random() < 0.75 ? 1 : -0.45);
+                st.bob.v += rnd(4, 9) * Math.min(1, onset * 2.2);
+            }
+        } else {
+            st.idleHead = { rot: 0, tx: 0 };
         }
-        const hr = 1 - Math.exp(-dt / 0.45);
-        ["rot", "tx", "ty", "yaw"].forEach((k) => { st.head[k] += (tgt[k] - st.head[k]) * hr; });
+        spring(st.sp.rot, tgt.rot, dt, 5.2, 0.78);
+        spring(st.sp.tx, tgt.tx, dt, 4.6, 0.8);
+        spring(st.sp.ty, tgt.ty, dt, 4.6, 0.8);
+        spring(st.sp.yaw, tgt.yaw, dt, 4.6, 0.8);
+        spring(st.nod, 0, dt, 11, 0.55);
+        spring(st.bob, 0, dt, 10, 0.6);
+        st.head.rot = st.sp.rot.x; st.head.tx = st.sp.tx.x; st.head.ty = st.sp.ty.x; st.head.yaw = st.sp.yaw.x;
+        /* layered drift: summed sines at unrelated frequencies, slowly wandering in amplitude */
+        const s = now / 1000;
+        const amp = (a, b, c, p) => 0.7 + 0.3 * Math.sin(s * a + p) * Math.sin(s * b + c);
+        st.drift.x = amp(0.071, 0.113, 1.3, 0) * (Math.sin(s * 0.37 + 0.4) * 1.7 + Math.sin(s * 0.83 + 2.1) * 0.9 + Math.sin(s * 1.51 + 4.0) * 0.4);
+        st.drift.y = amp(0.053, 0.097, 0.7, 2) * (Math.sin(s * 0.29 + 1.1) * 1.5 + Math.sin(s * 0.67 + 3.3) * 0.8 + Math.sin(s * 1.27 + 0.2) * 0.35);
+        st.drift.r = amp(0.061, 0.089, 2.2, 1) * (Math.sin(s * 0.23 + 0.9) * 0.006 + Math.sin(s * 0.59 + 2.7) * 0.003);
+        const br = 0.5 + 0.5 * Math.sin(s * 1.42 + 0.3 * Math.sin(s * 0.19));
+        st.drift.b = (br * br * (3 - 2 * br) - 0.5) * 0.008 + Math.sin(s * 0.41 + 1.7) * 0.0012;
+    }
+    function spring(o, target, dt, w, z) {
+        /* damped spring; z < 1 gives a slight overshoot and settle */
+        const n = Math.max(1, Math.ceil(dt / 0.012));
+        const h = dt / n;
+        for (let i = 0; i < n; i += 1) {
+            o.v += (-2 * z * w * o.v - w * w * (o.x - target)) * h;
+            o.x += o.v * h;
+        }
     }
     function viewDrop() { return VIEW_DROP; }
     /* opts: { level, speaking, analyser, fake, round, zoom } */
@@ -6340,10 +6411,11 @@ const HollyHead = (() => {
         const s = now / 1000;
         const sway = reduced ? 0 : 1;
         const H = st.head;
-        const dx = sway * (Math.sin(s * 0.53) * 3 + Math.sin(s * 1.31) * 1.2) + H.tx * sway;
-        const dy = sway * (Math.sin(s * 0.71) * 2.5 - level * 4 + Math.sin(s * 1.6) * 1.2) + H.ty * sway;
-        const rot = sway * (Math.sin(s * 0.37) * 0.008 + H.rot + level * 0.008 * Math.sin(s * 7));
-        const breathe = 1 + sway * Math.sin(s * 1.6) * 0.004;
+        const D = st.drift;
+        const dx = sway * (D.x + H.tx);
+        const dy = sway * (D.y + H.ty + st.bob.x * 0.9 - level * 2.5 * st.speakW);
+        const rot = sway * (D.r + H.rot + st.nod.x);
+        const breathe = 1 + sway * D.b;
         const squeeze = 1 - 0.012 * Math.abs(H.yaw) * sway;
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -6386,10 +6458,15 @@ const HollyHead = (() => {
             put(ec, META.eyeBox, 1);
         }
         /* mouth families: neutral always, smile / wry layered by weight */
-        const wS = Math.min(1, E.smile), wW = Math.min(1 - wS * 0.5, E.wry);
+        /* soft resting smile by default; speaking shifts further toward the smile family; thinking keeps the plain neutral mouth */
+        const neutral = Math.min(1, E.frown / 0.6) * (1 - st.speakW);
+        const base = REST_SMILE + (SPEAK_SMILE - REST_SMILE) * st.speakW;
+        const wS = Math.min(1, base + (1 - base) * Math.min(1, E.smile)) * (1 - neutral) * (1 - 0.5 * Math.min(1, E.wry));
+        const wW = Math.min(1 - wS * 0.5, E.wry) * (1 - neutral);
+        st.smileW = wS;
         const mouthFam = (fam, A) => {
             if (A < 0.02) return;
-            const nm = (v) => (fam === "n" && v === "rest" ? null : "m-" + fam + "-" + v + ".webp");
+            const nm = (v) => "m-" + fam + "-" + v + ".webp";
             const cur = nm(st.viseme), prev = nm(st.prev);
             if (st.fade < 1 && st.prev !== st.viseme) {
                 put(prev, META.mouthBox, A * (cur ? 1 : 1 - st.fade));
@@ -6398,7 +6475,9 @@ const HollyHead = (() => {
                 put(cur, META.mouthBox, A);
             }
         };
-        mouthFam("n", 1);
+        const warm = Math.min(1, Math.max(0, (wS - 0.2) / 0.8)) * 0.9 * (st.lid === "open" || st.lid === "wide" || st.lid === "low" ? 1 : 0);
+        if (warm > 0.03) put("e-" + st.gaze + "-warm.webp", META.eyeBox, warm);
+        mouthFam("n", 1 - wS);
         mouthFam("s", wS);
         mouthFam("w", wW);
         ctx.restore();
@@ -6525,6 +6604,7 @@ const HollyFS = (() => {
 })();
 window.HollyFS = HollyFS;
 
+let wakeFollowUp = null;   /* set after a matched wake phrase while the follow-up question is recorded */
 const HOLLY_HEAD_MODE_KEY = "holly.avatarMode";
 let hollyAvatarMode = "head";
 try { hollyAvatarMode = localStorage.getItem(HOLLY_HEAD_MODE_KEY) || "head"; } catch (_) {}
@@ -6604,6 +6684,17 @@ function setKioskCaption(text) {
 }
 
 /* ---- Wake word: VAD-gated utterances go to Holly's own STT; nothing streams. ---- */
+/* ---- non-speech transcript cleaning (Whisper emits [BLANK_AUDIO], [ Silence ], (silence), [MUSIC], *...* ...) ---- */
+const NONSPEECH_RE = /\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|\u266a[^\u266a]*\u266a?/g;
+function cleanTranscript(text) {
+    return String(text || "").replace(NONSPEECH_RE, " ").replace(/\s+/g, " ").trim();
+}
+function realWordCount(text) {
+    return cleanTranscript(text).split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+function isBlankTranscript(text) {
+    return realWordCount(text) === 0;
+}
 const HollyWake = (() => {
     const WAKE_RE = /^(?:\W*(?:um|uh|oh|so|and)\b)?\W*(?:(?:hey|hay|hi|hiya|heya|a|ay|eh|okay|ok|hello)[\s,.!-]*)?(?:holly|hollie|holley|holli|hollee|hollis|holy|olly|ollie|golly|polly)\b[\s,.!?:-]*/i;
     const NEEDS_PREFIX_RE = /^\W*(?:holy|olly|ollie|golly|polly|hollis)\b/i;
@@ -6611,9 +6702,9 @@ const HollyWake = (() => {
     const state = {
         enabled: false, stream: null, ctx: null, src: null, proc: null,
         inSpeech: false, chunks: [], preroll: [], noise: 0.004, above: 0, silentMs: 0,
-        speechMs: 0, busy: false, lastHollySpeech: 0, detections: 0, sent: 0,
+        speechMs: 0, busy: false, energySum: 0, energyN: 0, voicedMs: 0, lastHollySpeech: 0, detections: 0, sent: 0,
     };
-    const START_MIN = 0.012, END_SILENCE_MS = 650, MIN_MS = 350, MAX_MS = 7000, PREROLL_MS = 350;
+    const START_MIN = 0.012, MIN_VOICED_MS = 420, MIN_VOICED_RMS = 0.009, END_SILENCE_MS = 650, MIN_MS = 350, MAX_MS = 7000, PREROLL_MS = 350;
 
     function matchWake(text) {
         const t = String(text || "").trim();
@@ -6656,6 +6747,25 @@ const HollyWake = (() => {
             o.stop(t + 0.28);
         } catch (_) {}
     }
+    function softBeep() {
+        try {
+            const ctx = state.ctx;
+            if (!ctx) return;
+            const t = ctx.currentTime;
+            const g = ctx.createGain();
+            g.connect(ctx.destination);
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.exponentialRampToValueAtTime(0.09, t + 0.03);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+            const o = ctx.createOscillator();
+            o.type = "sine";
+            o.frequency.setValueAtTime(620, t);
+            o.frequency.exponentialRampToValueAtTime(440, t + 0.4);
+            o.connect(g);
+            o.start(t);
+            o.stop(t + 0.45);
+        } catch (_) {}
+    }
     function ui() {
         const btn = document.getElementById("wake-btn");
         if (btn) {
@@ -6692,6 +6802,7 @@ const HollyWake = (() => {
                     state.preroll = [];
                     state.silentMs = 0;
                     state.speechMs = ms * state.chunks.length;
+                    state.energySum = 0; state.energyN = 0; state.voicedMs = 0;
                 }
             } else {
                 state.above = 0;
@@ -6701,12 +6812,17 @@ const HollyWake = (() => {
         }
         state.chunks.push(new Float32Array(data));
         state.speechMs += ms;
+        if (rms > thr * 0.7) { state.energySum += rms * rms; state.energyN += 1; state.voicedMs += ms; }
         state.silentMs = rms > thr * 0.7 ? 0 : state.silentMs + ms;
         if (state.silentMs >= END_SILENCE_MS || state.speechMs >= MAX_MS) {
             const chunks = state.chunks;
             const voiced = state.speechMs - state.silentMs;
             state.inSpeech = false; state.chunks = []; state.above = 0;
-            if (voiced >= MIN_MS) sendUtterance(chunks, state.ctx.sampleRate);
+            const voicedRms = state.energyN ? Math.sqrt(state.energySum / state.energyN) : 0;
+            state.lastClip = { voiced: Math.round(voiced), voicedRms: +voicedRms.toFixed(4) };
+            /* gentle gate: drop only very short or very quiet clips (a click, breath or bump) */
+            if (voiced >= MIN_VOICED_MS && voicedRms >= MIN_VOICED_RMS) sendUtterance(chunks, state.ctx.sampleRate);
+            else state.gated = (state.gated || 0) + 1;
         }
     }
     async function sendUtterance(chunks, rate) {
@@ -6723,10 +6839,13 @@ const HollyWake = (() => {
             const res = await fetch(ROUTES.speechToText, { method: "POST", credentials: "include", body: fd });
             const payload = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(payload?.error || ("STT " + res.status));
-            const text = String(payload?.text || "").trim();
-            state.lastText = text;
+            const rawText = String(payload?.text || "").trim();
+            const text = cleanTranscript(rawText);
+            state.lastText = rawText;
+            state.lastClean = text;
+            if (!text) return;                       /* [BLANK_AUDIO] and friends: nothing was said */
             const m = matchWake(text);
-            if (!m) return;
+            if (!m) return;                          /* never act unless the wake phrase matched a cleaned transcript */
             state.detections += 1;
             beep();
             HollyHead.flashWake(1800);
@@ -6737,6 +6856,7 @@ const HollyWake = (() => {
             } else {
                 setMicStatus("Listening\u2026 ask your question.");
                 HollyHead.setListening(true);
+                wakeFollowUp = { matched: true, tries: 0 };
                 await startMicrophone();
             }
         } catch (err) {
@@ -6786,14 +6906,14 @@ const HollyWake = (() => {
         if (remember) { try { localStorage.setItem("holly.wake", "0"); } catch (_) {} }
         ui();
     }
-    return { start, stop, matchWake, stripWake, state, toggle() { return state.enabled ? (stop(), false) : start(); } };
+    return { start, stop, matchWake, stripWake, state, softBeep, toggle() { return state.enabled ? (stop(), false) : start(); } };
 })();
 window.HollyHead = HollyHead;
 window.HollyWake = HollyWake;
 
 function submitWakePrompt(transcript) {
-    const text = String(transcript || "").trim();
-    if (!text) return;
+    const text = cleanTranscript(transcript);
+    if (realWordCount(text) < 2) return;
     HollyHead.setListening(false);
     appendMessage(text, "user");
     if (!questionHistory.length || questionHistory[questionHistory.length - 1] !== text) {
