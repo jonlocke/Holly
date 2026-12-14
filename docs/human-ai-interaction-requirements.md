@@ -1,0 +1,214 @@
+# Human–AI Interaction Requirements
+
+Reusable requirements for how people interact with an embodied AI assistant: its avatar (talking head or face), its voice and conversation timing, and its persona. They are written generically so they can be lifted into future projects. Each section ends with a **Reference implementation (Holly)** note showing where the requirement is met in Holly, the talking-head voice assistant these requirements came from.
+
+- **Source:** refinements requested by Jon Locke on 13–14 Dec 2026 while building Holly's talking head and "Hey Holly" wake word.
+- **Keywords:** MUST / MUST NOT and SHOULD / SHOULD NOT are used as in RFC 2119.
+- **IDs:** `HAI-<AREA>-<nn>`. AV = avatar and face, VO = voice and conversation timing, PE = persona, PR = process. IDs are stable: never renumber or reuse one. A retired requirement is marked *Retired* and kept in place.
+- **Status:** *Implemented* means the reference implementation meets it. *Requested* means the owner asked for it but it is not yet in the reference implementation.
+
+## Maintenance
+
+This is a living document. Keep it up to date as the work progresses.
+
+1. Every new refinement the owner asks for on the avatar, voice timing or persona MUST be added here as a requirement, in the same PR as the change wherever possible.
+2. Every requirement MUST carry an **Added** date (the date the owner asked for it).
+3. Every change to this document MUST add a row to the [Revision history](#revision-history) at the bottom.
+4. When a requirement's implementation or status changes, update its Status and the reference note, and record it in the revision history.
+
+## Contents
+
+| Area | IDs | Requirements |
+|---|---|---|
+| 1. Avatar and face | HAI-AV-01 … HAI-AV-14 | 14 |
+| 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-11 | 11 |
+| 3. Persona | HAI-PE-01 … HAI-PE-04 | 4 |
+| 4. Process | HAI-PR-01 … HAI-PR-02 | 2 |
+| **Total** | | **31** |
+
+---
+
+## 1. Avatar and face
+
+**HAI-AV-01: Original face only.** The avatar's face MUST be an original design. It MUST NOT be the likeness of a real person. Reference photos of real people MUST NOT be used to make it and MUST NOT be committed to the repository.
+- *Rationale:* avoids using a real person's likeness without consent, and keeps the asset set safe to share and reuse.
+- *Acceptance:* the source portrait and every frame are generated originals; no photos of real people exist in the repository or its git history on the feature branch.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-02: Lip sync driven by the playing audio.** Mouth movement MUST be driven by the audio that is actually playing (for example, a Web Audio analyser on the playback path), not by a timer or a text estimate, so the lips stay in step with the voice.
+- *Rationale:* lips that drift out of sync with the voice look unnatural and break the illusion of a speaking person.
+- *Acceptance:* mouth opening follows the audio level; the mouth returns to rest when the audio ends; a test clip played through the playback path produces the expected mouth shapes.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-03: Clean, natural lips, checked after every asset change.** Lip shapes MUST be clean and natural, with no compositing artefacts, seams, smearing, ghosting or misalignment with the face. After ANY change to the avatar's image assets (base image, frames, background or matting), the lips MUST be re-checked visually, at rest and on open mouth shapes.
+- *Rationale:* the lips went "wonky" (smeared and out of line with the face) after the transparent base image was swapped in, because the mouth frames no longer lined up with the new base.
+- *Acceptance:* close-up screenshots of rest and open-mouth shapes, in every view that uses the avatar, show lips aligned with the face and free of artefacts; the check is repeated after each asset change.
+- *Added:* 14 Dec 2026. *Status:* Implemented in earlier versions; a regression was reported after the transparent-background change and a fix was in progress on 14 Dec 2026.
+
+**HAI-AV-04: Facial expressions.** The avatar SHOULD show facial expressions that fit the conversation, for example a smile at a greeting, raised brows for a question, and a thinking face while a reply is being prepared. Expressions SHOULD blend smoothly rather than snap.
+- *Rationale:* Jon asked for "some facial expression" so the face feels alive.
+- *Acceptance:* expressions change with conversation state and ease between states.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-05: Subtle resting smile.** At rest the avatar SHOULD wear a subtle, pleasant smile: a little more smiling than neutral, but not too much.
+- *Rationale:* Jon: "She should be a little more smiling, but not too much."
+- *Acceptance:* the resting face reads as friendly, with closed lips and no grin or visible teeth; the owner approves the look.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-06: Smile on the first spoken word.** When the avatar starts speaking, the first spoken word SHOULD begin with a subtle smile, which then eases back to the normal speaking expression.
+- *Rationale:* Jon: "The first spoken word should begin with a subtle smile."
+- *Acceptance:* the smile ramps in at speech onset, holds through the first word, and eases back; later chunks of the same reply do not retrigger it.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-07: Natural idle and thinking behaviour.** When idle, and while thinking, the avatar SHOULD behave naturally, for example glancing around, blinking at varied intervals and making small head movements. While thinking it SHOULD look as if it is considering the question.
+- *Rationale:* Jon: "also when idle maybe thinking, looking around?"
+- *Acceptance:* idle gaze and blinks vary over time; a thinking look appears while a reply is awaited and settles when speech starts. Users who prefer reduced motion get less movement.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-08: Eye contact while speaking.** While speaking, the avatar's eyes MUST focus on the user (the camera), returning to idle glancing after it finishes.
+- *Rationale:* Jon: "When she is speaking her eyes should focus on you." Eye contact makes the reply feel addressed to the listener.
+- *Acceptance:* from speech onset until shortly after the audio ends, gaze stays on the camera, including compensating for head movement.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-09: Organic head motion.** Head movements MUST look organic, not mechanical. Use spring-style easing and small random variation in timing and amplitude rather than linear or uniform tweens.
+- *Rationale:* Jon: "the head movements are a little mechanical."
+- *Acceptance:* motion shows natural acceleration, slight overshoot and settle; repeated movements are not identical; the owner judges it natural.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-10: Natural eye whites in every gaze direction.** The whites of the eyes MUST look natural in all gaze directions. They MUST NOT look reddish or bloodshot, especially on up-left and up-right glances, and MUST NOT look flat or painted on.
+- *Rationale:* Jon: "the eye whites need adjusting so when she looks up right/left they're not bloodshot looking."
+- *Acceptance:* close-ups of every gaze direction, in every view, show clean, naturally shaded sclera; checked after any eye-asset change.
+- *Added:* 14 Dec 2026. *Status:* Requested (reported 14 Dec 2026; fix in progress).
+
+**HAI-AV-11: Face fully in frame.** The whole face and head MUST stay in frame at every supported viewport size and throughout its movement (sway, tilts, turns).
+- *Rationale:* Jon: "it will need to move down 10% or so to stay in frame."
+- *Acceptance:* head margins are checked at several viewport sizes, including the kiosk resolution; no part of the head is clipped during motion.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-12: Transparent background option.** The avatar SHOULD be available with a transparent background so it floats over the surrounding UI, with no black circle or disc behind it. The cut-out MUST have clean hair edges and no dark halo.
+- *Rationale:* Jon removed the black circle around the head so the background is transparent.
+- *Acceptance:* screenshots over light and coloured backgrounds show no circle, fringe or halo around the hair.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-13: Full screen and kiosk mode.** The avatar MUST support a full-screen or kiosk mode (for example a `?kiosk=1` URL) and SHOULD ship a web app manifest so it can be installed and opened full screen, including on tablets.
+- *Rationale:* Jon: "holly will need the full screen capability too."
+- *Acceptance:* full screen can be entered and left from the UI; the kiosk URL opens the avatar filling the screen; the manifest declares full-screen display.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-14: No caret, focus ring or lingering pointer.** Clicking the avatar MUST NOT show a text caret or focus ring, and the avatar MUST NOT be focusable or take focus from, or give focus to, the chat input. In kiosk mode the mouse pointer SHOULD hide automatically after about 2 seconds without movement and reappear as soon as the mouse moves.
+- *Rationale:* Jon: "Holly also has the cursor appear when clicking on the head." A cursor over the face breaks the illusion.
+- *Acceptance:* clicking the head leaves neither the head nor the chat box focused, with no caret or outline; in kiosk mode the pointer disappears after about 2 s idle and returns on movement.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+> **Reference implementation (Holly):** `templates/index.html` (`HollyHead`), frames in `static/holly-head/`, built by `tools/holly-head/build_frames.py`. Details are in `docs/holly-head-and-wake.md` (sections "Talking head", "Full screen", and "v2" to "v3d changes"). Lip sync uses the page's existing AnalyserNode: RMS sets mouth opening and three frequency bands pick the viseme, with a 70 ms hold and 60 ms crossfade (HAI-AV-02). Framing draws the head about 10% of the viewport height lower than centre (HAI-AV-11). The dashboard view uses an alpha WebP base with un-premultiplied hair edges (HAI-AV-12). Checks: `tools/holly-head/headless_check.js`, `headless_behaviour.js`, `cursor_check.js`, `gaze_check.js`, `onset_strip_check.js` and `contact_sheet.py`. These files are in this repository on `v1.2.0`, where PR #29 was merged.
+
+---
+
+## 2. Voice and conversation timing
+
+**HAI-VO-01: HTTPS with a valid certificate.** The assistant MUST be served over HTTPS with a certificate the device trusts, so that microphone permission persists and the user is not asked to allow the microphone again and again.
+- *Rationale:* Jon: "Is there a https version so I don't need to keep permitting mic etc."
+- *Acceptance:* after allowing the microphone once, reloads and later sessions on the same device do not prompt again.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-VO-02: Wake word and varied greeting.** The assistant SHOULD support a wake word. After a bare wake word (no question in the same utterance), it SHOULD reply with a short greeting chosen from a varied set, for example "Hi", "Hello, how can I help?" or "How are you?".
+- *Rationale:* Jon: "After hey holly, she should respond with hi, hello, how are you or another greeting?"
+- *Acceptance:* a bare wake word gets one greeting, then the assistant listens; if the question is in the same utterance, no greeting is spoken; the same greeting is not used twice in a row.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-VO-03: Preloaded short responses.** Short fixed responses (greetings, acknowledgements and fillers) MUST be pre-generated and cached while the page is idle, so they play immediately. If a clip is missing, the assistant MUST fall back to live text-to-speech. Preloading MUST NOT send a burst of parallel requests to the TTS backend.
+- *Rationale:* Jon: "The responses to hey holly should probably be pre loaded."
+- *Acceptance / target:* wake-to-greeting latency of about 20 ms once preloaded (it was about 3 s before). On Holly the 21 clips load in about 11 s after the page opens, generated one at a time.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-VO-04: Immediate acknowledgement of a question.** When the assistant has heard a question, it MUST respond straight away with a short spoken acknowledgement, such as "Sure", "Let me check" or "Processing", chosen at random with no immediate repeats.
+- *Rationale:* Jon: "She should respond to a question also, like sure, processing etc", "That way the user knows she has heard."
+- *Acceptance:* a spoken question is followed promptly by one acknowledgement; consecutive acknowledgements differ.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-VO-05: Gap fillers only when still waiting.** Thinking or gap fillers ("hmm", "let me think") SHOULD play only if the reply is still slow after the acknowledgement. A filler MUST NOT overlap or delay the real reply awkwardly, and fillers MUST be user-toggleable.
+- *Rationale:* Jon confirmed the fillers are "a gap filler".
+- *Acceptance:* a fast reply gets no filler; a slow reply gets at most one; when the reply is ready, any playing acknowledgement or filler stops cleanly and the reply plays; the toggle is remembered.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-VO-06: Short end-of-speech wait.** After the user stops speaking, the assistant SHOULD wait about 1 second of silence before treating the utterance as finished.
+- *Rationale:* Jon: "Maybe shorten the silence wait to 1 sec." A shorter wait makes replies feel quicker.
+- *Acceptance / target:* auto-stop after 1000 ms of silence (previously 2000 ms). Watch for users being cut off mid-sentence by pauses longer than 1 s, and revisit if that happens.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-VO-07: Never submit blank or non-speech audio.** Blank, silent or non-speech audio MUST NOT be submitted as a question. Filter non-speech transcription tokens (such as `[BLANK_AUDIO]`) and use an energy or voice-activity gate before sending audio for transcription.
+- *Rationale:* "Hey Holly" once submitted "[BLANK_AUDIO]" as a question, which produced an odd reply.
+- *Acceptance:* silence, noise and non-speech tokens never reach the model as a question; the assistant listens again or gives a gentle "didn't catch that" cue instead.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-VO-08: Long recordings accepted.** The server and any reverse proxy MUST accept long microphone recordings.
+- *Rationale:* on Holly's test instance, recordings over about 30 seconds were rejected, and the user saw an error.
+- *Acceptance:* recordings well over 30 s upload successfully. Note that nginx defaults to a 1 MB request body limit, which is about 33 s of 16 kHz mono WAV.
+- *Added:* 14 Dec 2026. *Status:* Implemented (test instance).
+
+**HAI-VO-09: Friendly errors.** Errors MUST be shown, and where spoken, said, as short friendly messages. Raw technical errors (for example a JSON parse error such as "Unexpected token '<'") MUST never be shown to the user.
+- *Rationale:* Jon saw a raw JSON parse error from the microphone flow.
+- *Acceptance:* forcing an upload or transcription failure produces a friendly message such as "Sorry, I couldn't transcribe that just now."
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-VO-10: No internal reasoning in replies.** The model's internal reasoning or thinking text MUST NOT appear in replies on screen and MUST NOT be spoken.
+- *Rationale:* reasoning text appeared in a reply; spoken reasoning is confusing and sounds unnatural.
+- *Acceptance:* replies from reasoning models contain only the final answer, in text and in speech.
+- *Added:* 14 Dec 2026. *Status:* To be verified.
+
+**HAI-VO-11: Spoken-length replies.** Spoken replies SHOULD be short enough to listen to comfortably.
+- *Rationale:* long answers are tiring to hear and slow the conversation.
+- *Acceptance:* replies read aloud are concise; detail can stay on screen.
+- *Added:* 14 Dec 2026. *Status:* Requested (part of the persona change).
+
+> **Reference implementation (Holly):** `templates/index.html` and `docs/holly-head-and-wake.md` (sections "Wake word", "v3b", "v3c" and "v3d changes"), all in this repository on `v1.2.0`. The wake word is "Hey Holly" (HAI-VO-02). Preloading covers 8 greetings, 5 acknowledgements and 8 fillers (HAI-VO-03). Non-speech tokens are stripped and VAD clips need at least 420 ms voiced with voiced RMS of at least 0.009 (HAI-VO-07). The `/test/` proxy locations allow bodies up to 25 MB (HAI-VO-08). Checks: `tools/holly-head/wake_match_test.js`, `wake_flow_check.js`, `greet_filler_check.js`.
+
+---
+
+## 3. Persona
+
+**HAI-PE-01: Warm and friendly.** The persona MUST be warm, friendly and a little playful.
+- *Rationale:* Jon: "adjust Holly personality so she is much warmer."
+- *Acceptance:* replies read as warm and personable; the owner approves the tone.
+- *Added:* 14 Dec 2026. *Status:* Requested.
+
+**HAI-PE-02: Knows a little about the user.** The persona SHOULD know a little about the user and use it lightly and naturally, without reciting it.
+- *Rationale:* Jon asked that she "knows a little about me".
+- *Acceptance:* personal details come up only when relevant and briefly.
+- *Added:* 14 Dec 2026. *Status:* Requested.
+
+**HAI-PE-03: No "I'm just an AI" disclaimers.** The persona MUST NOT volunteer disclaimers such as "I'm just an AI" and MUST speak in character, in the first person.
+- *Rationale:* Jon asked that she "doesn't respond to say she's just an AI."
+- *Acceptance:* ordinary replies contain no AI disclaimers.
+- *Added:* 14 Dec 2026. *Status:* Requested.
+
+**HAI-PE-04: Honest about being an AI when asked.** If sincerely asked whether it is an AI, the persona MUST answer honestly that it is an AI assistant, warmly and in character, and MUST NOT claim to be human.
+- *Rationale:* warmth must not become deception.
+- *Acceptance:* a direct, sincere question gets an honest, friendly answer.
+- *Added:* 14 Dec 2026. *Status:* Requested.
+
+> **Reference implementation (Holly):** the persona change was requested on 14 Dec 2026 and is not yet in the repository. Known facts about Jon for HAI-PE-02 include his name, his children Ava and Jackson, his motorcycles, 3D printing and the AI Lab. Update this note when the change lands.
+
+---
+
+## 4. Process
+
+**HAI-PR-01: Test instance first.** Changes to the avatar, voice flow or persona MUST go to a test instance first, and MUST go live only after the owner's explicit OK.
+- *Rationale:* lets the owner try each refinement before it affects the live assistant.
+- *Acceptance:* each change is demonstrated on the test instance; the live instance changes only after approval.
+- *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-PR-02: Test on target devices.** Interaction changes SHOULD be tested on the devices people actually use, such as a tablet (iPad) and a small kiosk device (a ClockworkPi uConsole is planned).
+- *Rationale:* full screen, microphone permission, touch and performance behave differently across devices.
+- *Acceptance:* results from each target device are recorded before going live.
+- *Added:* 14 Dec 2026. *Status:* Pending device tests.
+
+> **Reference implementation (Holly):** changes go to holly-test (`/test/`) first; live Holly is unchanged until Jon approves. See `docs/holly-head-and-wake.md`, including the "uConsole" section.
+
+---
+
+## Revision history
+
+| Date | Change | By |
+|---|---|---|
+| 14 Dec 2026 | First version: 31 requirements from Jon's Holly refinements of 13–14 Dec 2026, with the maintenance rule. | Star |
