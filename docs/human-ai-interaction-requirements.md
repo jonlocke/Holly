@@ -21,10 +21,10 @@ This is a living document. Keep it up to date as the work progresses.
 | Area | IDs | Requirements |
 |---|---|---|
 | 1. Avatar and face | HAI-AV-01 … HAI-AV-14 | 14 |
-| 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-11 | 11 |
+| 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-13 | 13 |
 | 3. Persona | HAI-PE-01 … HAI-PE-04 | 4 |
 | 4. Process | HAI-PR-01 … HAI-PR-02 | 2 |
-| **Total** | | **31** |
+| **Total** | | **33** |
 
 ---
 
@@ -163,6 +163,16 @@ This is a living document. Keep it up to date as the work progresses.
 - *Acceptance:* replies read aloud are concise; detail can stay on screen.
 - *Added:* 14 Dec 2026. *Status:* Requested (part of the persona change).
 
+**HAI-VO-12: Audible listening cues.** The assistant MUST play a short, pleasant rising beep at the moment recording actually starts, and a softer, lower beep when recording stops and the audio is submitted. This applies to the normal mic button and to the question capture after a bare wake word (and to a wake word with a question, if that path records). The cues MUST be generated in the browser (WebAudio oscillator with an envelope, about 120–180 ms), not from audio files. They MUST NOT be captured in the recording or trigger the speech detector or voice-activity detection: capture starts only after the start beep has finished. They MUST work in the full-screen kiosk and on iPad Safari, resuming the audio context on the first user gesture. They MUST NOT overlap a spoken greeting: if a greeting plays, the start beep comes after it, right before capture. An Actions toggle "Listening beeps" MUST switch the cues off and on, and MUST default to on.
+- *Rationale:* Jon: "Maybe a beep to signify the start of recording? It's hard to get Holly to listen." Without a cue, people cannot tell when Holly is ready, and start talking too early or not at all.
+- *Acceptance:* pressing Mic, or a bare "Hey Holly" after its greeting, gives a rising beep and only then starts capture; the beep is absent from the submitted audio; stopping gives the softer lower beep; the toggle persists and defaults to on.
+- *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3f, PR #31).
+
+**HAI-VO-13: Listening window that waits for the first words.** After recording starts, the assistant MUST keep listening for the user's first words for clearly longer than the end-of-speech silence (HAI-VO-06), so a short pause before speaking does not end the capture. If nothing is said within that initial window, it SHOULD stop without submitting, say or show a gentle prompt, and after a wake word listen again within its retry limit. Speech detection SHOULD adapt to the room noise rather than rely on one fixed level, and the wake-word gate SHOULD NOT drop short or softly spoken wake phrases.
+- *Rationale:* Jon: "It's hard to get Holly to listen." Before this, the question capture had no initial timeout at all and used a fixed speech level of 0.015; the wake gate dropped clips under 420 ms voiced or under voiced RMS 0.009.
+- *Acceptance / target:* initial no-speech window 6000 ms (end-of-speech silence stays 1000 ms); question speech threshold adapts between 0.008 and 0.02 (3x measured noise); wake gate 300 ms voiced and voiced RMS 0.006.
+- *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3f, PR #31).
+
 > **Reference implementation (Holly):** `templates/index.html` and `docs/holly-head-and-wake.md` (sections "Wake word", "v3b", "v3c" and "v3d changes"), all in this repository on `v1.2.0`. The wake word is "Hey Holly" (HAI-VO-02). Preloading covers 8 greetings, 5 acknowledgements and 8 fillers (HAI-VO-03). Non-speech tokens are stripped and VAD clips need at least 420 ms voiced with voiced RMS of at least 0.009 (HAI-VO-07). The `/test/` proxy locations allow bodies up to 25 MB (HAI-VO-08). Checks: `tools/holly-head/wake_match_test.js`, `wake_flow_check.js`, `greet_filler_check.js`.
 
 ---
@@ -219,3 +229,4 @@ This is a living document. Keep it up to date as the work progresses.
 |---|---|---|
 | 14 Dec 2026 | First version: 31 requirements from Jon's Holly refinements of 13–14 Dec 2026, with the maintenance rule. | Star |
 | 14 Dec 2026 | Retargeted to `v1.2.0`. Updated HAI-AV-03 (lips regression fixed in v3e, PR #31) and HAI-AV-10 (eye whites fixed in v3e, PR #31; added neutral off-white acceptance criterion). Marked HAI-PE-01 to 04 implemented on test (PR #32) and added persona placement and tool-router notes. HAI-VO-10 marked mitigated on test. | Star |
+| 14 Dec 2026 | Added HAI-VO-12 (audible listening cues: start and stop beep, kept out of the recording, Actions toggle) and HAI-VO-13 (listening window that waits for the first words), from Jon's 15:59 GMT request for a recording beep and easier listening. Implemented on holly-test in v3f, PR #31. | Star |
