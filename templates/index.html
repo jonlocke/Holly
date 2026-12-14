@@ -6340,7 +6340,7 @@ const HollyHead = (() => {
         key: "c-open", prevKey: "c-open", keySince: 0, keyFade: 90,
         blinkAt: 0, blinkStart: -1, dbl: false, lid: "open",
         head: { rot: 0, tx: 0, ty: 0, yaw: 0 }, idleHead: { rot: 0, tx: 0 }, nextHead: 0, nextMicro: 0, nextIdleMicro: 0,
-        sp: { rot: { x: 0, v: 0 }, tx: { x: 0, v: 0 }, ty: { x: 0, v: 0 }, yaw: { x: 0, v: 0 }, lean: { x: 0, v: 0 }, lift: { x: 0, v: 0 } }, nod: { x: 0, v: 0 }, bob: { x: 0, v: 0 },
+        sp: { rot: { x: 0, v: 0 }, tx: { x: 0, v: 0 }, ty: { x: 0, v: 0 }, yaw: { x: 0, v: 0 }, lean: { x: 0, v: 0 }, lift: { x: 0, v: 0 }, turn: { x: 0, v: 0 } }, turn: { target: 0, holdUntil: 0, nextAt: 0, pending: null, lastSide: 0, speakSide: 0, quietSince: 0 }, speakTilt: 0, nod: { x: 0, v: 0 }, bob: { x: 0, v: 0 }, tilt: { x: 0, v: 0 },
         drift: { x: 0, y: 0, r: 0, b: 0 }, headGaze: "c", gazeChangedAt: -1e9, followDelay: 200, followAmt: 0.6, lvAvg: 0, lastOnset: 0, speakW: 0,
         wasSpeaking: false, pending: null, speakEndAt: -1e9, onset: null, onsetSmile: 0, lastThinkAt: -1e9, onsetFromThink: false, focus: false, returnToCamera: false, eyeOffX: 0, eyeOffY: 0, microX: 0, microY: 0, nextMicroSaccade: 0, lastReplyQuestion: false, lastT: 0, forced: null, eyes: "open",
     };
@@ -6615,8 +6615,15 @@ const HollyHead = (() => {
             const onset = lv - st.lvAvg;
             if (speaking && onset > 0.2 && now - st.lastOnset > 230) {
                 st.lastOnset = now;
-                st.nod.v += rnd(0.05, 0.11) * Math.min(1, onset * 2.2) * (Math.random() < 0.75 ? 1 : -0.45);
-                st.bob.v += rnd(4, 9) * Math.min(1, onset * 2.2);
+                const emph = Math.min(1, onset * 2.2);
+                st.nod.v += rnd(0.55, 0.90) * emph * (Math.random() < 0.8 ? 1 : -0.4);   /* v3h: was 0.05-0.11 */
+                st.bob.v += rnd(45, 75) * emph;                                          /* v3h: was 4-9 */
+                /* v3h: small tilt and a small yaw emphasis turn on stressed syllables */
+                st.speakTilt = (Math.random() < 0.5 ? -1 : 1) * rnd(0.018, 0.045) * (0.5 + 0.5 * emph);
+                if (Math.random() < 0.6) {
+                    st.turn.speakSide = st.turn.speakSide === 0 ? (Math.random() < 0.5 ? -1 : 1) : -st.turn.speakSide;
+                    st.turn.target = st.turn.speakSide * rnd(1.5, 3.0) * Math.PI / 180 * (0.6 + 0.4 * emph);
+                }
             }
         } else {
             st.idleHead = { rot: 0, tx: 0 };
@@ -6638,9 +6645,48 @@ const HollyHead = (() => {
         }
         spring(st.sp.lean, leanT, dt, 2.6, 0.9);
         spring(st.sp.lift, lifted && (speaking || !thinking) ? 1 : 0, dt, 3.4, 0.85);
+        /* v3h: slow head turns (yaw). Idle/thinking: occasional 3-5 deg turns, held a while; the head follows the gaze
+           140-380 ms after it moves (same delay as the existing head-follow). Speaking: small emphasis turns that
+           return to centre at phrase ends. */
+        const D2R = Math.PI / 180;
+        if (st.turn.lock) { st.turn.pending = null; st.turn.holdUntil = now + 60000; }
+        if (gazeChanged && !reduced && (mood === "idle" || mood === "think" || mood === "listen")) {
+            const side = { l: -1, ul: -1, r: 1, ur: 1 }[st.gaze] || 0;
+            if (side !== 0 && Math.random() < 0.75) st.turn.pending = { at: st.gazeChangedAt + st.followDelay, side, deg: rnd(3, 5) };
+            else if (side === 0 && Math.random() < 0.6) st.turn.pending = { at: st.gazeChangedAt + st.followDelay, side: 0, deg: 0 };
+        }
+        if (speaking) {
+            const lv2 = st.norm || 0;
+            if (lv2 < 0.12) { if (!st.turn.quietSince) st.turn.quietSince = now; if (now - st.turn.quietSince > 280) st.turn.target = 0; }
+            else st.turn.quietSince = 0;
+        } else {
+            st.turn.quietSince = 0;
+            if (st.turn.pending && now >= st.turn.pending.at) {
+                const pd = st.turn.pending; st.turn.pending = null;
+                if (pd.side === 0) { st.turn.target = 0; st.turn.nextAt = now + rnd(2500, 6000); }
+                else { st.turn.target = pd.side * pd.deg * D2R; st.turn.lastSide = pd.side; st.turn.holdUntil = now + rnd(1800, 4200); }
+            } else if (mood === "idle" || mood === "think" || mood === "listen") {
+                if (st.turn.holdUntil && now >= st.turn.holdUntil) { st.turn.target = 0; st.turn.holdUntil = 0; st.turn.nextAt = now + rnd(2500, 7000); }
+                else if (!st.turn.holdUntil && now >= st.turn.nextAt) {
+                    /* spontaneous turn, varied amplitude and direction */
+                    const side = st.turn.lastSide && Math.random() < 0.6 ? -st.turn.lastSide : (Math.random() < 0.5 ? -1 : 1);
+                    st.turn.target = side * rnd(3, 5) * D2R; st.turn.lastSide = side;
+                    st.turn.holdUntil = now + rnd(1800, 4200);
+                }
+            } else {
+                st.turn.target = 0;
+            }
+            if (lifted) st.turn.target = 0;
+        }
+        if (reduced && !speaking) { /* keep turns, smaller via pAmp in draw */ }
+        spring(st.sp.turn, reduced ? st.turn.target * 1 : st.turn.target, dt, speaking ? 4.2 : 2.4, 0.95);
+        st.speakTilt += ((speaking ? st.speakTilt : 0) - 0) * 0;
         spring(st.nod, 0, dt, 11, 0.55);
         spring(st.bob, 0, dt, 10, 0.6);
         st.head.rot = st.sp.rot.x; st.head.tx = st.sp.tx.x; st.head.ty = st.sp.ty.x; st.head.yaw = st.sp.yaw.x;
+        spring(st.tilt, speaking ? st.speakTilt : 0, dt, 3.2, 0.8);
+        if (!speaking) st.speakTilt = 0;
+        else st.speakTilt *= Math.exp(-dt / 1.6);
         /* layered drift: summed sines at unrelated frequencies, slowly wandering in amplitude */
         const s = now / 1000;
         const amp = (a, b, c, p) => 0.7 + 0.3 * Math.sin(s * a + p) * Math.sin(s * b + c);
@@ -6651,8 +6697,9 @@ const HollyHead = (() => {
         st.drift.b = (br * br * (3 - 2 * br) - 0.5) * 0.008 + Math.sin(s * 0.41 + 1.7) * 0.0012;
     }
     /* v3g: posture amounts. lean 1 = thinking lean-in; lift 1 = speaking lift */
-    const THINK_LEAN_SCALE = 0.03, IDLE_LEAN = 0.4, LEAN_DOWN_PX = 5, LEAN_SQUASH = 0.012;
-    const LIFT_UP_PX = 6, LIFT_SCALE = 0.006, LIFT_STRETCH = 0.008;
+    /* v3h: v3g amplitudes increased about 1.6-1.8x */
+    const THINK_LEAN_SCALE = 0.05, IDLE_LEAN = 0.5, LEAN_DOWN_PX = 8.5, LEAN_SQUASH = 0.02;
+    const LIFT_UP_PX = 10, LIFT_SCALE = 0.008, LIFT_STRETCH = 0.013;
     function ease(u) { u = Math.min(1, Math.max(0, u)); return u * u * (3 - 2 * u); }
     function spring(o, target, dt, w, z) {
         /* damped spring; z < 1 gives a slight overshoot and settle */
@@ -6682,9 +6729,14 @@ const HollyHead = (() => {
         const sway = reduced ? 0 : 1;
         const H = st.head;
         const D = st.drift;
-        const dx = sway * (D.x + H.tx);
+        /* v3h: speaking sway so she is never frozen, plus the stronger vertical bob */
+        const spk = st.speakW * (reduced ? 0.4 : 1);
+        const ts = now / 1000;
+        const swayX = spk * (Math.sin(ts * 1.9 + 0.5) * 2.2 + Math.sin(ts * 3.1 + 2.0) * 1.0);
+        const swayR = spk * (Math.sin(ts * 1.3 + 1.2) * 0.012 + Math.sin(ts * 2.3) * 0.005);
+        const dx = sway * (D.x + H.tx) + swayX;
         const dy = sway * (D.y + H.ty + st.bob.x * 0.9 - level * 2.5 * st.speakW);
-        const rot = sway * (D.r + H.rot + st.nod.x);
+        const rot = sway * (D.r + H.rot + st.nod.x + st.tilt.x);
         const breathe = 1 + sway * D.b;
         const squeeze = 1 - 0.012 * Math.abs(H.yaw) * sway;
         /* v3g: fake pitch. Lean in = scale up + move down + slight vertical squash (chin lowered);
@@ -6712,8 +6764,13 @@ const HollyHead = (() => {
         const unit = Math.min(cw, ch) / 720;
         const pDy = (LEAN_DOWN_PX * lean - LIFT_UP_PX * lift) * unit;   /* v3g */
         ctx.translate(cw / 2 + dx * unit, ch / 2 + ch * VIEW_DROP + dy * unit + pDy);
-        ctx.rotate(rot);
+        ctx.rotate(rot + swayR);
         ctx.scale(breathe * squeeze * pScale, breathe * pScale * pSy);
+        /* v3h: fake yaw. Shift toward the turn, narrow the head slightly, and skew vertically so the far side
+           rises a touch; applied to the whole composite, so patches and the mask move together. */
+        const yawA = st.sp.turn.x * pAmp;
+        const sn = Math.sin(yawA);
+        ctx.transform(1 - 0.9 * sn * sn, -0.42 * sn, 0, 1, sn * 110 * k, 0);
         const ox = -size / 2, oy = -size / 2;
         /* v3e: composite on the original JPEG face pixels, as in v3c;
            the matte is applied only at the end, as a destination-in step, for the transparent dashboard head */
@@ -6730,7 +6787,7 @@ const HollyHead = (() => {
         const put = (name, box, al) => putAt(name, box, al, 0, 0);
         /* speaking: counter-move the eyes against head sway, nods and turns so they stay locked on the viewer, plus ~1 px micro-saccades */
         if (st.focus && !reduced) {
-            const cx0 = -dx - rot * 220;
+            const cx0 = -dx - rot * 220 - Math.sin(st.sp.turn.x * pAmp) * 110;
             const cy0 = -dy;
             if (now >= st.nextMicroSaccade) {
                 st.microX = rnd(-1.1, 1.1); st.microY = rnd(-0.7, 0.7);
@@ -6738,7 +6795,7 @@ const HollyHead = (() => {
             }
             st.eyeOffX += ((cx0 + st.microX) - st.eyeOffX) * 0.5;
             st.eyeOffY += ((cy0 + st.microY) - st.eyeOffY) * 0.5;
-            st.eyeOffX = Math.max(-7, Math.min(7, st.eyeOffX));
+            st.eyeOffX = Math.max(-12, Math.min(12, st.eyeOffX));
             st.eyeOffY = Math.max(-7, Math.min(7, st.eyeOffY));
         } else {
             st.eyeOffX += (0 - st.eyeOffX) * 0.15;
@@ -6830,7 +6887,8 @@ const HollyHead = (() => {
             else if (i.greeting) cue("smile", 2200, 0.7);
         },
         force(o) { st.forced = o || null; st.nextSaccade = 0; },
-        posture() { return { lean: st.sp.lean.x, lift: st.sp.lift.x, pose: st.pose }; },
+        posture() { return { lean: st.sp.lean.x, lift: st.sp.lift.x, pose: st.pose, turnDeg: st.sp.turn.x * 180 / Math.PI, rotDeg: (st.head.rot + st.nod.x + st.tilt.x) * 180 / Math.PI, bob: st.bob.x, ty: st.head.ty, norm: st.norm || 0 }; },
+        debugTurn(deg, holdMs) { st.turn.lock = deg !== 0; st.turn.pending = null; st.turn.target = deg * Math.PI / 180; st.turn.holdUntil = performance.now() + (holdMs || 60000); },
     };
 })();
 
