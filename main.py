@@ -493,6 +493,38 @@ def _split_long_text_for_tts(text: str, max_chars: int, preserve_sentences: bool
     return [chunk for chunk in chunks if chunk]
 
 
+# Pronunciation dictionary for spoken text only (Jon, 14 Dec 2026: Holly said "Ava" as
+# "ARR-va"; it should be "AY-va", rhyming with "say"). Keys are matched as whole words,
+# case-insensitively; a trailing possessive ('s or ’s) is kept. Add more names here as needed.
+# Display text is never passed through this.
+_SPEECH_PRONUNCIATIONS = {
+    "ava": "Aiva",
+}
+_SPEECH_PRONUNCIATION_RE = re.compile(
+    r"(?<![A-Za-z])(?:"
+    + "|".join(re.escape(word) for word in sorted(_SPEECH_PRONUNCIATIONS, key=len, reverse=True))
+    + r")(?P<poss>['’]s)?(?![A-Za-z])",
+    re.IGNORECASE,
+) if _SPEECH_PRONUNCIATIONS else None
+
+
+def _apply_speech_pronunciations(text: str) -> str:
+    """Respell dictionary words for TTS only; do not use this on displayed text."""
+    if not text or _SPEECH_PRONUNCIATION_RE is None:
+        return text
+
+    def repl(match: re.Match[str]) -> str:
+        word = match.group(0)
+        poss = match.group("poss") or ""
+        base = word[: len(word) - len(poss)] if poss else word
+        spoken = _SPEECH_PRONUNCIATIONS.get(base.lower())
+        if not spoken:
+            return word
+        return spoken + poss
+
+    return _SPEECH_PRONUNCIATION_RE.sub(repl, text)
+
+
 def _prepare_text_for_streamed_tts(text: str, max_chars: int = TTS_STREAM_CHUNK_TARGET_CHARS) -> str:
     if not text:
         return ""
@@ -2128,6 +2160,10 @@ def text_to_speech_proxy():
 
     fallback_text = ""
     if isinstance(payload, dict):
+        for key in ("text", "input", "message"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                payload[key] = _apply_speech_pronunciations(value.strip())
         fallback_text = str(
             payload.get("text")
             or payload.get("input")

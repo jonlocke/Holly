@@ -3939,6 +3939,29 @@ function stopSpeechPlayback() {
     }
 }
 
+// Pronunciation dictionary for spoken text only (Jon, 14 Dec 2026: "Ava" should be said
+// "AY-va", rhyming with "say"). Whole words, case-insensitive; a possessive ('s or ’s) is kept.
+// Mirrors _SPEECH_PRONUNCIATIONS in main.py. Display text is never changed.
+const SPEECH_PRONUNCIATIONS = {
+    "ava": "Aiva",
+};
+
+function applySpeechPronunciations(text) {
+    const source = String(text || "");
+    const words = Object.keys(SPEECH_PRONUNCIATIONS).sort((a, b) => b.length - a.length);
+    if (!source || words.length === 0) {
+        return source;
+    }
+    const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const pattern = new RegExp(`(?<![A-Za-z])(?:${escaped.join("|")})(['’]s)?(?![A-Za-z])`, "gi");
+    return source.replace(pattern, (match, poss) => {
+        const suffix = poss || "";
+        const base = suffix ? match.slice(0, match.length - suffix.length) : match;
+        const spoken = SPEECH_PRONUNCIATIONS[base.toLowerCase()];
+        return spoken ? spoken + suffix : match;
+    });
+}
+
 function normalizeSpeechText(text) {
     const source = String(text || "");
     if (!source) {
@@ -3955,7 +3978,7 @@ function normalizeSpeechText(text) {
     };
     const unitPattern = /(?:(?<=\d)\s*|(?<![A-Za-z0-9]))(km\/hr|km\/h|kmh|kph|mph|m\/s)\b/gi;
 
-    return source.replace(unitPattern, (match, unit, offset) => {
+    return applySpeechPronunciations(source.replace(unitPattern, (match, unit, offset) => {
         const spoken = unitWords[String(unit).toLowerCase()];
         if (!spoken) {
             return match;
@@ -3964,7 +3987,7 @@ function normalizeSpeechText(text) {
             return ` ${spoken}`;
         }
         return spoken;
-    });
+    }));
 }
 
 function browserSpeak(text) {

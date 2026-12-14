@@ -21,10 +21,10 @@ This is a living document. Keep it up to date as the work progresses.
 | Area | IDs | Requirements |
 |---|---|---|
 | 1. Avatar and face | HAI-AV-01 … HAI-AV-16 | 16 |
-| 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-13 | 13 |
+| 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-14 | 14 |
 | 3. Persona | HAI-PE-01 … HAI-PE-04 | 4 |
 | 4. Process | HAI-PR-01 … HAI-PR-02 | 2 |
-| **Total** | | **35** |
+| **Total** | | **36** |
 
 ---
 
@@ -183,6 +183,11 @@ This is a living document. Keep it up to date as the work progresses.
 - *Acceptance / target:* initial no-speech window 6000 ms (end-of-speech silence stays 1000 ms); question speech threshold adapts between 0.008 and 0.02 (3x measured noise); wake gate 300 ms voiced and voiced RMS 0.006.
 - *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3f, PR #31).
 
+**HAI-VO-14: Correct pronunciation of household names.** The assistant MUST pronounce the names of household members and other familiar names correctly when speaking. Pronunciation fixes MUST be made through a pronunciation dictionary applied only to the text sent to speech (TTS), matching whole words case-insensitively and keeping possessives (for example "Ava's"), so the text shown on screen stays as written. The dictionary SHOULD be easy to extend with more names. Starting entry: "Ava" (the owner's daughter) MUST be spoken "AY-va", rhyming with "say", not "ARR-va".
+- *Rationale:* Jon: "Oh holly she should pronounce Ava as AYY-VA not ARRVA." Getting a family member's name wrong sounds careless and impersonal.
+- *Acceptance:* a spoken reply containing "Ava" and "Ava's" reaches the voice engine respelled as "Aiva" / "Aiva's" (which the speech phonemizer reads as /ˈeɪvə/), while the chat bubble still shows "Ava" / "Ava's"; words that merely contain "ava" (for example "avatar", "Avalon") are unchanged.
+- *Added:* 14 Dec 2026. *Status:* Implemented on holly-test, pending owner check.
+
 > **Reference implementation (Holly):** `templates/index.html` and `docs/holly-head-and-wake.md` (sections "Wake word", "v3b", "v3c" and "v3d changes"), all in this repository on `v1.2.0`. The wake word is "Hey Holly" (HAI-VO-02). Preloading covers 8 greetings, 5 acknowledgements and 8 fillers (HAI-VO-03). Non-speech tokens are stripped and VAD clips need at least 420 ms voiced with voiced RMS of at least 0.009 (HAI-VO-07). The `/test/` proxy locations allow bodies up to 25 MB (HAI-VO-08). Checks: `tools/holly-head/wake_match_test.js`, `wake_flow_check.js`, `greet_filler_check.js`.
 
 ---
@@ -242,3 +247,4 @@ This is a living document. Keep it up to date as the work progresses.
 | 14 Dec 2026 | Added HAI-VO-12 (audible listening cues: start and stop beep, kept out of the recording, Actions toggle) and HAI-VO-13 (listening window that waits for the first words), from Jon's 15:59 GMT request for a recording beep and easier listening. Implemented on holly-test in v3f, PR #31. | Star |
 | 14 Dec 2026 | Added HAI-AV-15 (posture by state: lean in while thinking or idle, lift and address the viewer while speaking), from Jon's 16:36 GMT request. Implemented on holly-test in v3g, PR #31. | Star |
 | 14 Dec 2026 | Updated HAI-AV-15 (stronger lean-in and lift, v3h) and added HAI-AV-16 (slow 3–5° head turns; lively speech-driven head motion while speaking), from Jon's 16:44 and 16:45 GMT feedback. Implemented on holly-test in v3h, PR #31. | Star |
+| 14 Dec 2026 | Added HAI-VO-14 (correct pronunciation of household names, starting with Ava = AY-va, via a spoken-text pronunciation dictionary), from Jon's request that Holly say Ava as AYY-VA, not ARRVA. Implemented on holly-test. | Star |
