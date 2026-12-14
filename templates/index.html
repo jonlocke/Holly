@@ -6340,7 +6340,7 @@ const HollyHead = (() => {
         key: "c-open", prevKey: "c-open", keySince: 0, keyFade: 90,
         blinkAt: 0, blinkStart: -1, dbl: false, lid: "open",
         head: { rot: 0, tx: 0, ty: 0, yaw: 0 }, idleHead: { rot: 0, tx: 0 }, nextHead: 0, nextMicro: 0, nextIdleMicro: 0,
-        sp: { rot: { x: 0, v: 0 }, tx: { x: 0, v: 0 }, ty: { x: 0, v: 0 }, yaw: { x: 0, v: 0 } }, nod: { x: 0, v: 0 }, bob: { x: 0, v: 0 },
+        sp: { rot: { x: 0, v: 0 }, tx: { x: 0, v: 0 }, ty: { x: 0, v: 0 }, yaw: { x: 0, v: 0 }, lean: { x: 0, v: 0 }, lift: { x: 0, v: 0 } }, nod: { x: 0, v: 0 }, bob: { x: 0, v: 0 },
         drift: { x: 0, y: 0, r: 0, b: 0 }, headGaze: "c", gazeChangedAt: -1e9, followDelay: 200, followAmt: 0.6, lvAvg: 0, lastOnset: 0, speakW: 0,
         wasSpeaking: false, pending: null, speakEndAt: -1e9, onset: null, onsetSmile: 0, lastThinkAt: -1e9, onsetFromThink: false, focus: false, returnToCamera: false, eyeOffX: 0, eyeOffY: 0, microX: 0, microY: 0, nextMicroSaccade: 0, lastReplyQuestion: false, lastT: 0, forced: null, eyes: "open",
     };
@@ -6625,6 +6625,19 @@ const HollyHead = (() => {
         spring(st.sp.tx, tgt.tx, dt, 4.6, 0.8);
         spring(st.sp.ty, tgt.ty, dt, 4.6, 0.8);
         spring(st.sp.yaw, tgt.yaw, dt, 4.6, 0.8);
+        /* v3g posture: lean in while thinking (and now and then, gently, while idle); lift to address the viewer while speaking */
+        let leanT = 0;
+        const lifted = speaking || (now - st.speakEndAt < 500);
+        if (!lifted) {
+            if (thinking) leanT = 1;
+            else if (mood === "idle") {
+                /* slow drift, period about 22 s, resting at 0 for part of each cycle so it is not constant */
+                const ph = 0.5 + 0.5 * Math.sin(now / 1000 * (2 * Math.PI / 22) + 0.8);
+                leanT = IDLE_LEAN * Math.pow(Math.max(0, (ph - 0.25) / 0.75), 1.5);
+            }
+        }
+        spring(st.sp.lean, leanT, dt, 2.6, 0.9);
+        spring(st.sp.lift, lifted && (speaking || !thinking) ? 1 : 0, dt, 3.4, 0.85);
         spring(st.nod, 0, dt, 11, 0.55);
         spring(st.bob, 0, dt, 10, 0.6);
         st.head.rot = st.sp.rot.x; st.head.tx = st.sp.tx.x; st.head.ty = st.sp.ty.x; st.head.yaw = st.sp.yaw.x;
@@ -6637,6 +6650,9 @@ const HollyHead = (() => {
         const br = 0.5 + 0.5 * Math.sin(s * 1.42 + 0.3 * Math.sin(s * 0.19));
         st.drift.b = (br * br * (3 - 2 * br) - 0.5) * 0.008 + Math.sin(s * 0.41 + 1.7) * 0.0012;
     }
+    /* v3g: posture amounts. lean 1 = thinking lean-in; lift 1 = speaking lift */
+    const THINK_LEAN_SCALE = 0.03, IDLE_LEAN = 0.4, LEAN_DOWN_PX = 5, LEAN_SQUASH = 0.012;
+    const LIFT_UP_PX = 6, LIFT_SCALE = 0.006, LIFT_STRETCH = 0.008;
     function ease(u) { u = Math.min(1, Math.max(0, u)); return u * u * (3 - 2 * u); }
     function spring(o, target, dt, w, z) {
         /* damped spring; z < 1 gives a slight overshoot and settle */
@@ -6671,6 +6687,13 @@ const HollyHead = (() => {
         const rot = sway * (D.r + H.rot + st.nod.x);
         const breathe = 1 + sway * D.b;
         const squeeze = 1 - 0.012 * Math.abs(H.yaw) * sway;
+        /* v3g: fake pitch. Lean in = scale up + move down + slight vertical squash (chin lowered);
+           lift = move up + tiny scale + slight vertical stretch. Reduced motion: 40% of the amplitudes. */
+        const pAmp = reduced ? 0.4 : 1;
+        const lean = Math.max(0, st.sp.lean.x) * pAmp;
+        const lift = Math.max(0, st.sp.lift.x) * pAmp;
+        const pScale = 1 + THINK_LEAN_SCALE * lean - LIFT_SCALE * lift;
+        const pSy = 1 - LEAN_SQUASH * lean + LIFT_STRETCH * lift;
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         if (opts.transparent) {
@@ -6687,9 +6710,10 @@ const HollyHead = (() => {
         const size = Math.min(cw, ch) * (opts.zoom || 1);
         const k = size / META.size;
         const unit = Math.min(cw, ch) / 720;
-        ctx.translate(cw / 2 + dx * unit, ch / 2 + ch * VIEW_DROP + dy * unit);
+        const pDy = (LEAN_DOWN_PX * lean - LIFT_UP_PX * lift) * unit;   /* v3g */
+        ctx.translate(cw / 2 + dx * unit, ch / 2 + ch * VIEW_DROP + dy * unit + pDy);
         ctx.rotate(rot);
-        ctx.scale(breathe * squeeze, breathe);
+        ctx.scale(breathe * squeeze * pScale, breathe * pScale * pSy);
         const ox = -size / 2, oy = -size / 2;
         /* v3e: composite on the original JPEG face pixels, as in v3c;
            the matte is applied only at the end, as a destination-in step, for the transparent dashboard head */
@@ -6806,6 +6830,7 @@ const HollyHead = (() => {
             else if (i.greeting) cue("smile", 2200, 0.7);
         },
         force(o) { st.forced = o || null; st.nextSaccade = 0; },
+        posture() { return { lean: st.sp.lean.x, lift: st.sp.lift.x, pose: st.pose }; },
     };
 })();
 

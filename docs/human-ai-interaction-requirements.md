@@ -20,11 +20,11 @@ This is a living document. Keep it up to date as the work progresses.
 
 | Area | IDs | Requirements |
 |---|---|---|
-| 1. Avatar and face | HAI-AV-01 … HAI-AV-14 | 14 |
+| 1. Avatar and face | HAI-AV-01 … HAI-AV-15 | 15 |
 | 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-13 | 13 |
 | 3. Persona | HAI-PE-01 … HAI-PE-04 | 4 |
 | 4. Process | HAI-PR-01 … HAI-PR-02 | 2 |
-| **Total** | | **33** |
+| **Total** | | **34** |
 
 ---
 
@@ -101,6 +101,11 @@ This is a living document. Keep it up to date as the work progresses.
 - *Rationale:* Jon: "Holly also has the cursor appear when clicking on the head." A cursor over the face breaks the illusion.
 - *Acceptance:* clicking the head leaves neither the head nor the chat box focused, with no caret or outline; in kiosk mode the pointer disappears after about 2 s idle and returns on movement.
 - *Added:* 14 Dec 2026. *Status:* Implemented.
+
+**HAI-AV-15: Posture by state (lean in while thinking or idle, lift and address the viewer while speaking).** While thinking (waiting for a reply, or during a filler) the head SHOULD subtly lean forward toward the viewer, and a touch while idle: a slight scale-up (about 2–4% thinking, about 1–1.5% idle), a small downward move, and the chin slightly lowered, as if leaning in to listen or consider. The idle lean SHOULD be a gentle, slow drift that comes and goes, not constant. While speaking, the head SHOULD lift and settle slightly up, with the eyes staying locked on the camera, so the assistant addresses the viewer directly; the lift SHOULD start at speech onset alongside the onset smile and return to rest after speech ends plus the existing 500 ms. Transitions MUST ease with the existing spring motion, not snap. On a 2D composite the pitch MUST be faked without distorting the face patches or revealing edges of the cut-out mask; the kiosk keeps its black background and the dashboard its transparency, and neither the top of the head nor the chin may be clipped in either layout. With prefers-reduced-motion the amplitudes MUST be reduced.
+- *Rationale:* Jon: "Maybe her head should move forward as she's thinking and idle a touch, and look up as she's talking to you directly."
+- *Acceptance:* thinking shows a visible but subtle lean-in (about 3% larger, slightly lower); idle occasionally drifts into a smaller lean (about 1.2% at most); speaking shows the head slightly higher; no clipping or mask edges visible; reduced motion uses 40% of the amplitudes.
+- *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3g, PR #31).
 
 > **Reference implementation (Holly):** `templates/index.html` (`HollyHead`), frames in `static/holly-head/`, built by `tools/holly-head/build_frames.py`. Details are in `docs/holly-head-and-wake.md` (sections "Talking head", "Full screen", and "v2" to "v3d changes"). Lip sync uses the page's existing AnalyserNode: RMS sets mouth opening and three frequency bands pick the viseme, with a 70 ms hold and 60 ms crossfade (HAI-AV-02). Framing draws the head about 10% of the viewport height lower than centre (HAI-AV-11). The dashboard view uses an alpha WebP base with un-premultiplied hair edges (HAI-AV-12). Checks: `tools/holly-head/headless_check.js`, `headless_behaviour.js`, `cursor_check.js`, `gaze_check.js`, `onset_strip_check.js` and `contact_sheet.py`. These files are in this repository on `v1.2.0`, where PR #29 was merged.
 
@@ -230,3 +235,4 @@ This is a living document. Keep it up to date as the work progresses.
 | 14 Dec 2026 | First version: 31 requirements from Jon's Holly refinements of 13–14 Dec 2026, with the maintenance rule. | Star |
 | 14 Dec 2026 | Retargeted to `v1.2.0`. Updated HAI-AV-03 (lips regression fixed in v3e, PR #31) and HAI-AV-10 (eye whites fixed in v3e, PR #31; added neutral off-white acceptance criterion). Marked HAI-PE-01 to 04 implemented on test (PR #32) and added persona placement and tool-router notes. HAI-VO-10 marked mitigated on test. | Star |
 | 14 Dec 2026 | Added HAI-VO-12 (audible listening cues: start and stop beep, kept out of the recording, Actions toggle) and HAI-VO-13 (listening window that waits for the first words), from Jon's 15:59 GMT request for a recording beep and easier listening. Implemented on holly-test in v3f, PR #31. | Star |
+| 14 Dec 2026 | Added HAI-AV-15 (posture by state: lean in while thinking or idle, lift and address the viewer while speaking), from Jon's 16:36 GMT request. Implemented on holly-test in v3g, PR #31. | Star |

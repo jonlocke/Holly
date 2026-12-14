@@ -77,6 +77,10 @@ Built for holly-test first (14 Dec 2026). Live Holly is unchanged until Jon appr
   - The speech threshold for the question capture was a fixed 0.015 RMS. It now adapts to the room noise measured before the first word: 3x the noise floor, clamped between 0.008 and 0.02, so soft speech in a quiet room is detected.
   - The wake-word gate dropped clips with under 420 ms voiced or voiced RMS under 0.009. It now needs 300 ms voiced and voiced RMS 0.006, so short or softly spoken "Hey Holly" is sent to Whisper.
 
+## v3g changes (14 Dec 2026)
+
+- **Posture by state:** while thinking the head leans in toward the viewer: scale +3%, moved down 5 px (720-space), with a 1.2% vertical squash so the chin sits slightly lower. While idle it drifts into a smaller lean now and then (up to 40% of the thinking lean, about +1.2% scale, 2 px down), on a slow cycle of about 22 s that rests at zero for part of each cycle. While speaking, and until 500 ms after speech ends, the head lifts: moved up 6 px, scale -0.6%, with a 0.8% vertical stretch, and the eyes stay locked on the camera as before. The lean eases on a spring (w 2.6, damping 0.9) and the lift on a spring (w 3.4, damping 0.85). The lift starts at speech onset alongside the onset smile. The lean is suppressed while lifted. With prefers-reduced-motion the amplitudes are 40%. The transform applies to the whole head composite, so patches stay aligned and the mask is applied in the same transform. Checked: dashboard top of head stays at y 12 px or lower of 220, chin within the canvas; kiosk background stays black and dashboard stays transparent.
+
 ## Wake word
 
 - Opt-in: the **Hey Holly** button in the top bar, or **Actions > Hey Holly on/off**. When the mic is on, a red pulsing dot shows; in the kiosk view the label turns red.
