@@ -43,7 +43,8 @@ This is a living document. Keep it up to date as the work progresses.
 **HAI-AV-03: Clean, natural lips, checked after every asset change.** Lip shapes MUST be clean and natural, with no compositing artefacts, seams, smearing, ghosting or misalignment with the face. After ANY change to the avatar's image assets (base image, frames, background or matting), the lips MUST be re-checked visually, at rest and on open mouth shapes.
 - *Rationale:* the lips went "wonky" (smeared and out of line with the face) after the transparent base image was swapped in, because the mouth frames no longer lined up with the new base.
 - *Acceptance:* close-up screenshots of rest and open-mouth shapes, in every view that uses the avatar, show lips aligned with the face and free of artefacts; the check is repeated after each asset change.
-- *Added:* 14 Dec 2026. *Status:* Implemented in earlier versions; a regression was reported after the transparent-background change and a fix was in progress on 14 Dec 2026.
+- *Fix (reference implementation):* the regression was addressed in v3e, PR #31 (cfcf9bc). The original base image is composited again, and the alpha cut-out is applied only as a final mask, so it cuts the silhouette without changing the face pixels.
+- *Added:* 14 Dec 2026. *Status:* Fixed on test, pending owner check.
 
 **HAI-AV-04: Facial expressions.** The avatar SHOULD show facial expressions that fit the conversation, for example a smile at a greeting, raised brows for a question, and a thinking face while a reply is being prepared. Expressions SHOULD blend smoothly rather than snap.
 - *Rationale:* Jon asked for "some facial expression" so the face feels alive.
@@ -77,8 +78,9 @@ This is a living document. Keep it up to date as the work progresses.
 
 **HAI-AV-10: Natural eye whites in every gaze direction.** The whites of the eyes MUST look natural in all gaze directions. They MUST NOT look reddish or bloodshot, especially on up-left and up-right glances, and MUST NOT look flat or painted on.
 - *Rationale:* Jon: "the eye whites need adjusting so when she looks up right/left they're not bloodshot looking."
-- *Acceptance:* close-ups of every gaze direction, in every view, show clean, naturally shaded sclera; checked after any eye-asset change.
-- *Added:* 14 Dec 2026. *Status:* Requested (reported 14 Dec 2026; fix in progress).
+- *Acceptance:* close-ups of every gaze direction, in every view, show clean, naturally shaded sclera; checked after any eye-asset change. The sclera stays neutral off-white in all gaze directions.
+- *Cause and fix (reference implementation):* the sclera painted for sideways and upward gazes was sampled from warm, skin-toned pixels. Fixed in v3e, PR #31 (cfcf9bc), by the `clean_sclera` step in `tools/holly-head/build_frames.py`, which turns the sclera into a clean, slightly cool off-white while keeping its shading.
+- *Added:* 14 Dec 2026. *Status:* Fixed on test.
 
 **HAI-AV-11: Face fully in frame.** The whole face and head MUST stay in frame at every supported viewport size and throughout its movement (sway, tilts, turns).
 - *Rationale:* Jon: "it will need to move down 10% or so to stay in frame."
@@ -154,7 +156,7 @@ This is a living document. Keep it up to date as the work progresses.
 **HAI-VO-10: No internal reasoning in replies.** The model's internal reasoning or thinking text MUST NOT appear in replies on screen and MUST NOT be spoken.
 - *Rationale:* reasoning text appeared in a reply; spoken reasoning is confusing and sounds unnatural.
 - *Acceptance:* replies from reasoning models contain only the final answer, in text and in speech.
-- *Added:* 14 Dec 2026. *Status:* To be verified.
+- *Added:* 14 Dec 2026. *Status:* Mitigated on test, keep verifying. Leakage was seen on holly-test before the persona change and stopped after it (PR #32).
 
 **HAI-VO-11: Spoken-length replies.** Spoken replies SHOULD be short enough to listen to comfortably.
 - *Rationale:* long answers are tiring to hear and slow the conversation.
@@ -170,24 +172,28 @@ This is a living document. Keep it up to date as the work progresses.
 **HAI-PE-01: Warm and friendly.** The persona MUST be warm, friendly and a little playful.
 - *Rationale:* Jon: "adjust Holly personality so she is much warmer."
 - *Acceptance:* replies read as warm and personable; the owner approves the tone.
-- *Added:* 14 Dec 2026. *Status:* Requested.
+- *Added:* 14 Dec 2026. *Status:* Implemented on test.
 
 **HAI-PE-02: Knows a little about the user.** The persona SHOULD know a little about the user and use it lightly and naturally, without reciting it.
 - *Rationale:* Jon asked that she "knows a little about me".
 - *Acceptance:* personal details come up only when relevant and briefly.
-- *Added:* 14 Dec 2026. *Status:* Requested.
+- *Added:* 14 Dec 2026. *Status:* Implemented on test.
 
 **HAI-PE-03: No "I'm just an AI" disclaimers.** The persona MUST NOT volunteer disclaimers such as "I'm just an AI" and MUST speak in character, in the first person.
 - *Rationale:* Jon asked that she "doesn't respond to say she's just an AI."
 - *Acceptance:* ordinary replies contain no AI disclaimers.
-- *Added:* 14 Dec 2026. *Status:* Requested.
+- *Added:* 14 Dec 2026. *Status:* Implemented on test.
 
 **HAI-PE-04: Honest about being an AI when asked.** If sincerely asked whether it is an AI, the persona MUST answer honestly that it is an AI assistant, warmly and in character, and MUST NOT claim to be human.
 - *Rationale:* warmth must not become deception.
 - *Acceptance:* a direct, sincere question gets an honest, friendly answer.
-- *Added:* 14 Dec 2026. *Status:* Requested.
+- *Added:* 14 Dec 2026. *Status:* Implemented on test.
 
-> **Reference implementation (Holly):** the persona change was requested on 14 Dec 2026 and is not yet in the repository. Known facts about Jon for HAI-PE-02 include his name, his children Ava and Jackson, his motorcycles, 3D printing and the AI Lab. Update this note when the change lands.
+> **Reference implementation (Holly):** done on holly-test in PR #32 (8dd9b3e). The persona text is `prompts/holly_persona.txt`, described in `docs/holly-persona.md`. Known facts about Jon for HAI-PE-02 include his name, his children Ava and Jackson, his motorcycles, 3D printing and the AI Lab.
+>
+> Lessons for other projects:
+> - With a small local model, the persona worked best placed in front of the user turn. A system-only persona message was ignored by the model.
+> - Because the persona then travels inside the user text, the persona wording MUST avoid words that make the tool router force a tool. On Holly these include "news", "headlines", "trade", "price" and "weather". The tool-selection pass is sent without the persona.
 
 ---
 
@@ -212,3 +218,4 @@ This is a living document. Keep it up to date as the work progresses.
 | Date | Change | By |
 |---|---|---|
 | 14 Dec 2026 | First version: 31 requirements from Jon's Holly refinements of 13–14 Dec 2026, with the maintenance rule. | Star |
+| 14 Dec 2026 | Retargeted to `v1.2.0`. Updated HAI-AV-03 (lips regression fixed in v3e, PR #31) and HAI-AV-10 (eye whites fixed in v3e, PR #31; added neutral off-white acceptance criterion). Marked HAI-PE-01 to 04 implemented on test (PR #32) and added persona placement and tool-router notes. HAI-VO-10 marked mitigated on test. | Star |
