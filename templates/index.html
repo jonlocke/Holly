@@ -21,7 +21,7 @@
 .wake-btn .wake-dot { width: 8px; height: 8px; border-radius: 50%; background: #555; box-shadow: none; }
 .wake-btn.wake-on .wake-dot { background: #ff3b3b; box-shadow: 0 0 8px #ff3b3b; animation: wake-pulse 1.6s ease-in-out infinite; }
 @keyframes wake-pulse { 50% { opacity: .45; } }
-.holly-avatar-stage.is-head { border-radius: 50%; overflow: hidden; background: #000; }
+.holly-avatar-stage.is-head { border-radius: 0; overflow: visible; background: transparent; }
 .holly-kiosk { position: fixed; inset: 0; z-index: 200; background: #000; display: flex; align-items: center; justify-content: center; overscroll-behavior: none; touch-action: manipulation; }
 .holly-kiosk[hidden] { display: none; }
 .holly-kiosk canvas { width: 100vw; height: 100vh; height: 100dvh; display: block; }
@@ -789,7 +789,7 @@ let authState = null;
 let currentModelLabel = {{ active_chat_model|tojson }};
 let footerStatusNote = "";
 let thinkingFocusMode = false;
-const MIC_AUTO_STOP_SILENCE_MS = 2000;
+const MIC_AUTO_STOP_SILENCE_MS = 1000;
 const MIC_SPEECH_THRESHOLD = 0.015;
 const FRONTEND_TTS_AUTOPLAY = {{ "true" if frontend_tts_autoplay else "false" }};
 const DEFAULT_WEATHER_LAT = {{ default_weather_lat|tojson }};
@@ -3494,6 +3494,7 @@ function playCachedAudio(chunks) {
         return;
     }
 
+    if (window.HollyAck) HollyAck.replyReady();
     if (!(window.HollyFiller && HollyFiller.active)) stopSpeechPlayback();
     else HollyFiller.replyJoined();
     queueAudioChunksForPlayback(chunks, activeSpeechPlaybackToken, { mode: needsIOSAudioUnlock() ? "web_audio" : "element" });
@@ -4392,8 +4393,8 @@ async function cacheStreamedTTS(text, speakerButton, shouldAutoplay, useProcessi
         }
         let playbackToken = activeSpeechPlaybackToken;
         if (shouldAutoplay) {
+            if (window.HollyAck && HollyAck.replyReady()) { playbackToken = activeSpeechPlaybackToken; pendingProcessingPlaybackToken = null; }
             if (window.HollyFiller && HollyFiller.active) {
-                /* a thinking filler is playing: keep it and queue the reply right after it */
                 playbackToken = activeSpeechPlaybackToken;
                 HollyFiller.replyJoined();
             } else if (useProcessingPrelude && pendingProcessingPlaybackToken === activeSpeechPlaybackToken) {
@@ -4450,8 +4451,8 @@ async function cacheStreamedTTS(text, speakerButton, shouldAutoplay, useProcessi
 
     let playbackToken = activeSpeechPlaybackToken;
     if (shouldAutoplay) {
+        if (window.HollyAck && HollyAck.replyReady()) { playbackToken = activeSpeechPlaybackToken; pendingProcessingPlaybackToken = null; }
         if (window.HollyFiller && HollyFiller.active) {
-            /* a thinking filler is playing: keep it and queue the reply right after it */
             playbackToken = activeSpeechPlaybackToken;
             HollyFiller.replyJoined();
         } else if (useProcessingPrelude && pendingProcessingPlaybackToken === activeSpeechPlaybackToken) {
@@ -4836,7 +4837,18 @@ async function submitRecordedSpeech(speechBlob, { filename = "speech.wav", autoS
             body: formData,
         });
 
-        const payload = await response.json();
+        const rawBody = await response.text();
+        let payload = null;
+        try { payload = JSON.parse(rawBody); } catch (_) { payload = null; }
+        if (!payload || typeof payload !== "object") {
+            /* e.g. an HTML error page from the proxy (413/502/504) or a login page */
+            const msg = response.status === 413
+                ? "Sorry, that recording was too long to send. Please try a shorter question."
+                : (response.status === 401 || response.status === 403)
+                    ? "Please sign in again, then try the microphone."
+                    : "Sorry, I couldn\u2019t transcribe that just now (server error " + response.status + "). Please try again.";
+            throw new Error(msg);
+        }
         if (!response.ok) {
             throw new Error(payload?.error || "Speech-to-text failed.");
         }
@@ -4872,7 +4884,7 @@ async function submitRecordedSpeech(speechBlob, { filename = "speech.wav", autoS
 
         setMicStatus(`Captured: “${transcript}”`);
         if (autoSubmit) {
-            try { HollyFiller.arm(); } catch (_) {}
+            try { HollyAck.start(); } catch (_) {}
             appendMessage(transcript, "user");
 
             if (!questionHistory.length || questionHistory[questionHistory.length - 1] !== transcript) {
@@ -4884,10 +4896,7 @@ async function submitRecordedSpeech(speechBlob, { filename = "speech.wav", autoS
             setInputValue("");
 
             const shouldSpeakReply = shouldAutoSpeak();
-            const useProcessingPrelude = shouldSpeakReply && countWords(transcript) > PROCESSING_WORD_THRESHOLD;
-            if (shouldSpeakReply) {
-                queueProcessingCueForPrompt(transcript);
-            }
+            const useProcessingPrelude = false;   /* v3d: voice questions use the spoken acknowledgement instead */
             streamResponse(transcript, shouldSpeakReply, useProcessingPrelude, consumePendingAssessExtras(transcript));
             return;
         }
@@ -4898,7 +4907,11 @@ async function submitRecordedSpeech(speechBlob, { filename = "speech.wav", autoS
         input.focus();
     } catch (error) {
         console.error("Unable to transcribe microphone input", error);
-        appendMessage(`Microphone error: ${error.message || "Unable to transcribe audio."}`, "assistant");
+        const em = String((error && error.message) || "");
+        const friendly = /JSON|Unexpected token|Failed to fetch|NetworkError/i.test(em)
+            ? "Sorry, I couldn\u2019t transcribe that just now. Please try again."
+            : (em || "Unable to transcribe audio.");
+        appendMessage(`Microphone error: ${friendly}`, "assistant");
         setMicStatus("Microphone transcription failed.");
     } finally {
         isMicSubmitting = false;
@@ -4948,7 +4961,7 @@ async function startMicrophone() {
             }
 
             if (micSpeechDetected && !micSilenceTimeoutId) {
-                setMicStatus("Speech captured. Waiting 2 seconds for more…");
+                setMicStatus("Speech captured. Waiting 1 second for more…");
                 scheduleMicAutoStop(micRecordingToken);
             }
         };
@@ -6127,7 +6140,7 @@ const HOLLY_HEAD_BASE_URL = "{{ url_for('static', filename='holly-head/') }}";
    frame. Runtime = a handful of 2D drawImage calls per frame, capped at 30 fps
    (no ML, no WebGL), so it runs on a Pi CM4/CM5-class board. */
 const HollyHead = (() => {
-    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.jpg", "m-n-rest.webp", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-l-warm.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-r-warm.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-u-warm.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ul-warm.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-ur-warm.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-c-warm.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
+    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.webp", "m-n-rest.webp", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-l-warm.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-r-warm.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-u-warm.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ul-warm.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-ur-warm.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-c-warm.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
     const VISEMES = ["rest", "mbp", "slight", "ah", "eh", "ee", "oh", "oo", "fv", "ss", "th", "smile"];
     const VIEW_DROP = 0.10;
     const REST_SMILE = 0.5;     /* soft resting smile: blend of the neutral and smile mouth families */
@@ -6161,15 +6174,14 @@ const HollyHead = (() => {
         total += 1;
         const im = new Image();
         im.decoding = "async";
-        im.onload = () => { loaded += 1; if (name === "base.jpg") baseReady = true; };
+        im.onload = () => { loaded += 1; if (name === "base.webp") baseReady = true; };
         im.onerror = () => { loaded += 1; console.warn("Holly head frame failed:", name); };
         im.src = src(name);
         imgs[name] = im;
     }
     function init() {
         if (total) return;
-        load("base.jpg");
-        META.files.forEach((f) => { if (f !== "base.jpg") load(f); });
+        META.files.forEach((f) => load(f));
         st.blinkAt = performance.now() + 1500;
         st.nextHead = performance.now() + 4000;
         st.nextIdleMicro = performance.now() + 9000;
@@ -6479,9 +6491,13 @@ const HollyHead = (() => {
         const squeeze = 1 - 0.012 * Math.abs(H.yaw) * sway;
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.fillStyle = "#000";
-        ctx.fillRect(0, 0, cw, ch);
-        if (opts.round) {
+        if (opts.transparent) {
+            ctx.clearRect(0, 0, cw, ch);   /* v3d: in-page head floats over the dashboard */
+        } else {
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, cw, ch);
+        }
+        if (opts.round && !opts.transparent) {
             ctx.beginPath();
             ctx.arc(cw / 2, ch / 2, Math.min(cw, ch) / 2, 0, Math.PI * 2);
             ctx.clip();
@@ -6493,7 +6509,7 @@ const HollyHead = (() => {
         ctx.rotate(rot);
         ctx.scale(breathe * squeeze, breathe);
         const ox = -size / 2, oy = -size / 2;
-        ctx.drawImage(imgs["base.jpg"], ox, oy, size, size);
+        ctx.drawImage(imgs["base.webp"] || imgs["base.jpg"], ox, oy, size, size);
         const putAt = (name, box, al, ddx, ddy) => {
             if (!name || al < 0.02) return;
             const im = patch(name);
@@ -6561,7 +6577,7 @@ const HollyHead = (() => {
         mouthFam("s", wS);
         mouthFam("w", wW);
         ctx.restore();
-        if (opts.round) {
+        if (opts.round && !opts.transparent) {
             const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.40, cw / 2, ch / 2, Math.min(cw, ch) / 2);
             g.addColorStop(0, "rgba(0,0,0,0)");
             g.addColorStop(1, st.listening ? "rgba(0,140,255,0.55)" : "rgba(0,0,0,0.9)");
@@ -6730,7 +6746,7 @@ function drawHollyHeadFrame(now) {
         return true;
     }
     if (hollyAvatar && hollyAvatar.getContext) {
-        HollyHead.draw(hollyAvatar.getContext("2d"), hollyAvatar.width, hollyAvatar.height, now, Object.assign({ round: true, zoom: 1.12 }, opts));
+        HollyHead.draw(hollyAvatar.getContext("2d"), hollyAvatar.width, hollyAvatar.height, now, Object.assign({ round: true, transparent: true, zoom: 1.12 }, opts));
     }
     return true;
 }
@@ -6998,20 +7014,56 @@ window.HollyWake = HollyWake;
 
 
 /* ---- Greeting after a bare "Hey Holly": spoken through the page's own TTS path, cached per session ---- */
+/* v3d: shared queue that pre-generates greeting, filler and acknowledgement clips one at a time,
+   through the page's normal TTS path (same voice). Started when the page is idle. */
+const HollyClipPreload = (() => {
+    const jobs = [];
+    let started = false, running = false, done = 0;
+    const t = { startedAt: 0, finishedAt: 0 };
+    function add(fn) { jobs.push(fn); if (started && !running) run(); }
+    async function run() {
+        if (running) return;
+        running = true;
+        if (!t.startedAt) t.startedAt = performance.now();
+        while (jobs.length) {
+            const fn = jobs.shift();
+            try { await fn(); } catch (_) {}
+            done += 1;
+            await new Promise((r) => setTimeout(r, 120));
+        }
+        running = false;
+        t.finishedAt = performance.now();
+    }
+    function start() {
+        if (started) return;
+        started = true;
+        const go = () => run();
+        if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 3000 });
+        else setTimeout(go, 1500);
+    }
+    return { add, start, get done() { return done; }, get pending() { return jobs.length; }, t };
+})();
+window.HollyClipPreload = HollyClipPreload;
+
 const HollyGreet = (() => {
     const GREETINGS = ["Hi!", "Hello, how can I help?", "Hiya, what can I do for you?", "Hello there, how are you?",
         "Yes? I'm listening.", "Hi, what's up?", "Hey there! What can I do for you?", "Hello! How's it going?"];
     const cache = new Map();
     let last = -1;
     let warming = null;
+    const ready = new Map();   /* resolved clips, so playback can start synchronously */
     function fetchOne(text) {
         if (cache.has(text)) return cache.get(text);
-        const p = fetchTTSChunks(text).then((c) => (c && c.length ? c : null)).catch(() => null);
+        const p = fetchTTSChunks(text).then((c) => {
+            if (c && c.length) { ready.set(text, c); return c; }
+            cache.delete(text); return null;
+        }).catch(() => { cache.delete(text); return null; });
         cache.set(text, p);
         return p;
     }
+    function cached(text) { return ready.get(text) || null; }
     function warm() {
-        if (!warming) warming = Promise.all(GREETINGS.map(fetchOne));
+        if (!warming) warming = GREETINGS.reduce((ch, g) => ch.then(() => fetchOne(g)), Promise.resolve());
         return warming;
     }
     function pickIndex() {
@@ -7023,10 +7075,13 @@ const HollyGreet = (() => {
     async function speak() {
         const text = GREETINGS[pickIndex()];
         HollyGreet.lastSpoken = text;
-        let chunks = null;
-        try {
-            chunks = await Promise.race([fetchOne(text), new Promise((r) => setTimeout(() => r(null), 6000))]);
-        } catch (_) {}
+        let chunks = cached(text);
+        HollyGreet.lastFromCache = !!chunks;
+        if (!chunks) {
+            try {
+                chunks = await Promise.race([fetchOne(text), new Promise((r) => setTimeout(() => r(null), 6000))]);
+            } catch (_) {}
+        }
         if (!chunks || !chunks.length) return false;
         const token = activeSpeechPlaybackToken;
         queueAudioChunksForPlayback(chunks, token);
@@ -7042,7 +7097,7 @@ const HollyGreet = (() => {
         await new Promise((r) => setTimeout(r, 150));
         return started;
     }
-    return { warm, speak, GREETINGS, cache, get lastSpoken() { return this._l; }, set lastSpoken(v) { this._l = v; } };
+    return { warm, speak, cached, fetchOne, GREETINGS, cache, get lastSpoken() { return this._l; }, set lastSpoken(v) { this._l = v; } };
 })();
 window.HollyGreet = HollyGreet;
 
@@ -7067,14 +7122,19 @@ const HollyFiller = (() => {
         const b = document.getElementById("filler-toggle-btn");
         if (b) b.textContent = enabled() ? "Thinking fillers: on" : "Thinking fillers: off";
     }
+    const ready = new Map();   /* resolved clips, so playback can start synchronously */
     function fetchOne(text) {
         if (cache.has(text)) return cache.get(text);
-        const p = fetchTTSChunks(text).then((c) => (c && c.length ? c : null)).catch(() => null);
+        const p = fetchTTSChunks(text).then((c) => {
+            if (c && c.length) { ready.set(text, c); return c; }
+            cache.delete(text); return null;
+        }).catch(() => { cache.delete(text); return null; });
         cache.set(text, p);
         return p;
     }
+    function cached(text) { return ready.get(text) || null; }
     function warm() {
-        if (!warming) warming = Promise.all(FILLERS.map(fetchOne));
+        if (!warming) warming = FILLERS.reduce((ch, g) => ch.then(() => fetchOne(g)), Promise.resolve());
         return warming;
     }
     function pick() {
@@ -7086,18 +7146,19 @@ const HollyFiller = (() => {
     function busyWithSpeech() {
         return hollyHalSpeaking || activeSpeechQueue.length > 0;
     }
-    function arm() {
+    function arm(delay) {
         if (!enabled()) return;
         const seq = ++f.seq;
         clearTimeout(f.timer);
-        warm();
-        f.timer = setTimeout(() => { if (seq === f.seq) play(seq); }, 700);
+        f.timer = setTimeout(() => { if (seq === f.seq) play(seq); }, typeof delay === "number" ? delay : 700);
     }
     async function play(seq) {
         if (!enabled() || busyWithSpeech() || f.active) return;
         const text = pick();
-        let chunks = null;
-        try { chunks = await Promise.race([fetchOne(text), new Promise((r) => setTimeout(() => r(null), 500))]); } catch (_) {}
+        let chunks = cached(text);
+        if (!chunks) {
+            try { chunks = await Promise.race([fetchOne(text), new Promise((r) => setTimeout(() => r(null), 1500))]); } catch (_) {}
+        }
         if (seq !== f.seq || !chunks || !chunks.length || busyWithSpeech() || f.active) return;
         f.active = true;
         f.speaking = true;
@@ -7121,7 +7182,7 @@ const HollyFiller = (() => {
     function replyJoined() { f.joined = true; f.seq += 1; clearTimeout(f.timer); }
     function cancel() { f.seq += 1; clearTimeout(f.timer); }
     return {
-        arm, warm, cancel, replyJoined, enabled, setEnabled, ui, FILLERS, state: f,
+        arm, warm, cancel, replyJoined, enabled, setEnabled, ui, FILLERS, cached, fetchOne, state: f,
         get active() { return f.active; },
         get speaking() { return f.speaking; },
         toggle() { setEnabled(!enabled()); },
@@ -7129,10 +7190,86 @@ const HollyFiller = (() => {
 })();
 window.HollyFiller = HollyFiller;
 
+/* ---- v3d: short spoken acknowledgement when a voice question is submitted ("Sure.", "Let me check." ...) ---- */
+const HollyAck = (() => {
+    const ACKS = ["Sure.", "Sure, one moment.", "Let me check.", "Processing.", "Good question."];
+    const cache = new Map();
+    const ready = new Map();
+    let last = -1;
+    const a = { active: false, seq: 0, played: 0, lastSpoken: "", fromCache: false, fillersAfter: 0 };
+    function fetchOne(text) {
+        if (cache.has(text)) return cache.get(text);
+        const p = fetchTTSChunks(text).then((c) => {
+            if (c && c.length) { ready.set(text, c); return c; }
+            cache.delete(text); return null;
+        }).catch(() => { cache.delete(text); return null; });
+        cache.set(text, p);
+        return p;
+    }
+    function warm() { return ACKS.reduce((ch, g) => ch.then(() => fetchOne(g)), Promise.resolve()); }
+    function pick() {
+        let i = Math.floor(Math.random() * ACKS.length);
+        if (i === last) i = (i + 1 + Math.floor(Math.random() * (ACKS.length - 1))) % ACKS.length;
+        last = i;
+        return ACKS[i];
+    }
+    /* called when a real question is submitted by voice (wake follow-up or mic button) */
+    function start() {
+        if (!HollyFiller.enabled()) return;
+        const seq = ++a.seq;
+        HollyFiller.cancel();
+        play(seq);
+    }
+    async function play(seq) {
+        const text = pick();
+        let chunks = ready.get(text) || null;
+        a.fromCache = !!chunks;
+        if (!chunks) {
+            /* not preloaded yet: give live TTS a short chance, otherwise go to the filler logic */
+            try { chunks = await Promise.race([fetchOne(text), new Promise((r) => setTimeout(() => r(null), 900))]); } catch (_) {}
+        }
+        if (seq !== a.seq) return;
+        if (!chunks || !chunks.length || hollyHalSpeaking || activeSpeechQueue.length > 0) {
+            HollyFiller.arm(700);
+            return;
+        }
+        a.active = true;
+        a.played += 1;
+        a.lastSpoken = text;
+        const token = activeSpeechPlaybackToken;
+        queueAudioChunksForPlayback(chunks, token);
+        const t0 = performance.now();
+        let started = false;
+        while (performance.now() - t0 < 8000 && token === activeSpeechPlaybackToken && seq === a.seq) {
+            await new Promise((r) => setTimeout(r, 40));
+            if (hollyHalSpeaking) started = true;
+            if (started && !hollyHalSpeaking && activeSpeechQueue.length === 0) break;
+            if (!started && performance.now() - t0 > 2500) break;
+        }
+        if (seq !== a.seq) { a.active = false; return; }
+        a.active = false;
+        /* acknowledgement finished and the reply is still not ready: a filler may follow if it stays slow */
+        a.fillersAfter += 1;
+        HollyFiller.arm(900);
+    }
+    /* reply audio is ready: stop an acknowledgement or filler cleanly so the reply never overlaps */
+    function replyReady() {
+        const wasActive = a.active || HollyFiller.active;
+        a.seq += 1;
+        a.active = false;
+        HollyFiller.cancel();
+        if (wasActive) stopSpeechPlayback();
+        return wasActive;
+    }
+    function cancel() { a.seq += 1; a.active = false; HollyFiller.cancel(); }
+    return { start, warm, replyReady, cancel, fetchOne, ACKS, state: a, get active() { return a.active; } };
+})();
+window.HollyAck = HollyAck;
+
 function submitWakePrompt(transcript) {
     const text = cleanTranscript(transcript);
     if (realWordCount(text) < 2) return;
-    try { HollyFiller.arm(); } catch (_) {}
+    try { HollyAck.start(); } catch (_) {}
     HollyHead.setListening(false);
     appendMessage(text, "user");
     if (!questionHistory.length || questionHistory[questionHistory.length - 1] !== text) {
@@ -7143,10 +7280,7 @@ function submitWakePrompt(transcript) {
     setInputValue("");
     setKioskCaption(text);
     const shouldSpeakReply = shouldAutoSpeak();
-    const useProcessingPrelude = shouldSpeakReply && countWords(text) > PROCESSING_WORD_THRESHOLD;
-    if (shouldSpeakReply) {
-        queueProcessingCueForPrompt(text);
-    }
+    const useProcessingPrelude = false;   /* v3d: voice questions use the spoken acknowledgement instead */
     streamResponse(text, shouldSpeakReply, useProcessingPrelude, consumePendingAssessExtras(text));
 }
 
@@ -7221,14 +7355,19 @@ function submitWakePrompt(transcript) {
     const fillerBtn = document.getElementById("filler-toggle-btn");
     if (fillerBtn) fillerBtn.addEventListener("click", () => HollyFiller.toggle());
     HollyFiller.ui();
-    if (new URLSearchParams(location.search).get("wake") === "1") setTimeout(() => { try { HollyFiller.warm(); } catch (_) {} }, 1800);
+    /* v3d: preload greetings, acknowledgements and fillers one at a time once the page is idle */
+    try {
+        HollyGreet.GREETINGS.forEach((g) => HollyClipPreload.add(() => HollyGreet.cached(g) ? null : HollyGreet.fetchOne(g)));
+        HollyAck.ACKS.forEach((g) => HollyClipPreload.add(() => HollyAck.fetchOne(g)));
+        HollyFiller.FILLERS.forEach((g) => HollyClipPreload.add(() => HollyFiller.cached(g) ? null : HollyFiller.fetchOne(g)));
+        HollyClipPreload.start();
+    } catch (_) {}
     const params = new URLSearchParams(location.search);
     if (params.get("kiosk") === "1") openHollyKiosk();
     else if (params.get("head") === "1") { setHollyAvatarMode("head"); HollyFS.armFirstTap(document.body); }
     let wantWake = false;
     try { wantWake = localStorage.getItem("holly.wake") === "1"; } catch (_) {}
     if (params.get("wake") === "1") wantWake = true;
-    if (params.get("wake") === "1") setTimeout(() => { try { HollyGreet.warm(); } catch (_) {} }, 1500);
     if (wantWake) {
         /* Chromium in kiosk mode with mic permission granted starts straight away;
            other browsers need one tap first. */
