@@ -6140,7 +6140,7 @@ const HOLLY_HEAD_BASE_URL = "{{ url_for('static', filename='holly-head/') }}";
    frame. Runtime = a handful of 2D drawImage calls per frame, capped at 30 fps
    (no ML, no WebGL), so it runs on a Pi CM4/CM5-class board. */
 const HollyHead = (() => {
-    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.webp", "m-n-rest.webp", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-l-warm.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-r-warm.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-u-warm.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ul-warm.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-ur-warm.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-c-warm.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
+    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.webp", "base.jpg", "m-n-rest.webp", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-l-warm.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-r-warm.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-u-warm.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ul-warm.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-ur-warm.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-c-warm.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
     const VISEMES = ["rest", "mbp", "slight", "ah", "eh", "ee", "oh", "oo", "fv", "ss", "th", "smile"];
     const VIEW_DROP = 0.10;
     const REST_SMILE = 0.5;     /* soft resting smile: blend of the neutral and smile mouth families */
@@ -6174,7 +6174,7 @@ const HollyHead = (() => {
         total += 1;
         const im = new Image();
         im.decoding = "async";
-        im.onload = () => { loaded += 1; if (name === "base.webp") baseReady = true; };
+        im.onload = () => { loaded += 1; if (name === "base.jpg") baseReady = true; };
         im.onerror = () => { loaded += 1; console.warn("Holly head frame failed:", name); };
         im.src = src(name);
         imgs[name] = im;
@@ -6509,7 +6509,10 @@ const HollyHead = (() => {
         ctx.rotate(rot);
         ctx.scale(breathe * squeeze, breathe);
         const ox = -size / 2, oy = -size / 2;
-        ctx.drawImage(imgs["base.webp"] || imgs["base.jpg"], ox, oy, size, size);
+        /* v3e: composite on the original JPEG face pixels, as in v3c;
+           the matte is applied only at the end, as a destination-in step, for the transparent dashboard head */
+        ctx.drawImage(imgs["base.jpg"] || imgs["base.webp"], ox, oy, size, size);
+        st.maskRect = [ox, oy, size];
         const putAt = (name, box, al, ddx, ddy) => {
             if (!name || al < 0.02) return;
             const im = patch(name);
@@ -6576,6 +6579,13 @@ const HollyHead = (() => {
         mouthFam("n", 1 - wS);
         mouthFam("s", wS);
         mouthFam("w", wW);
+        if (opts.transparent && imgs["base.webp"] && st.maskRect) {
+            /* v3e: cut the silhouette with the matte alpha only; face pixels (lips included) stay as composited */
+            ctx.save();
+            ctx.globalCompositeOperation = "destination-in";
+            ctx.drawImage(imgs["base.webp"], st.maskRect[0], st.maskRect[1], st.maskRect[2], st.maskRect[2]);
+            ctx.restore();
+        }
         ctx.restore();
         if (opts.round && !opts.transparent) {
             const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.40, cw / 2, ch / 2, Math.min(cw, ch) / 2);

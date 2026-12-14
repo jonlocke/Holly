@@ -63,6 +63,11 @@ Built for holly-test first (14 Dec 2026). Live Holly is unchanged until Jon appr
 - **Silence wait:** the mic auto-stop after speech (mic button and the question after "Hey Holly") is now 1000 ms, down from 2000 ms.
 - **Transparent head in the dashboard view:** the in-page head uses base.webp, a WebP with alpha (about 58 KB, replacing the 66 KB base.jpg in the page payload) with a matte that removes the baked-in black background and un-premultiplies the hair edges. The black circle, round clip and dark vignette are removed in the dashboard view, so Holly floats over the dashboard and its connector lines. The kiosk view keeps its black background.
 
+## v3e changes (14 Dec 2026)
+
+- **Lips:** Jon reported the lips looked wonky after v3d. v3d drew the alpha-matted base.webp as the face. The head now draws the original base.jpg again (as in v3c) and composites the mouth, eye and brow patches on it. For the transparent dashboard head, the matte from base.webp is applied only at the end as a `destination-in` step, so it cuts the silhouette at the hair and background edges without changing the face pixels. The kiosk view draws base.jpg on black as before. base.jpg is added to frames.json so it is inlined for overlay deployments.
+- **Eye whites:** the sclera painted for sideways and upward gazes was sampled from warm, skin-toned pixels, so it looked pink/bloodshot, most of all on up-left and up-right. `build_frames.py` now has a `clean_sclera` step that turns the sclera inside the eye opening (outside the moved iris) into a clean, slightly cool off-white while keeping its luminance shading. The 25 gaze eye patches (l/r/u/ul/ur, each with open/half/low/warm/wide lids) were regenerated; skin, lids, lashes and the centre gaze (drawn from the base) are unchanged.
+
 ## Wake word
 
 - Opt-in: the **Hey Holly** button in the top bar, or **Actions > Hey Holly on/off**. When the mic is on, a red pulsing dot shows; in the kiosk view the label turns red.

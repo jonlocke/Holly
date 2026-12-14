@@ -213,7 +213,27 @@ def gaze_img(src, dx, dy):
         spr = cv2.warpAffine(src, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
         aa = om * disc(cx + dx, cy + dy, r + 0.6, 1.2)
         out = out * (1 - aa[..., None]) + spr * aa[..., None]
+        out = clean_sclera(out, e, om, cx + dx, cy + dy, r)
     return out
+
+def clean_sclera(img, e, om, icx, icy, r):
+    """v3e: make the eye white a clean natural off-white (keeps luminance shading), for every gaze.
+    Only pixels inside the eye opening and outside the moved iris are touched; skin, lids and lashes stay."""
+    b, g, rr = img[..., 0], img[..., 1], img[..., 2]
+    lum = 0.114 * b + 0.587 * g + 0.299 * rr
+    # sclera: inside opening, outside iris, not dark (lashes / pupil / lid line), not skin-toned red
+    iris = disc(icx, icy, r + 1.2, 1.6)
+    bright = s01((lum - 95.0) / 35.0)
+    # skin / lid tones are strongly red vs blue; sclera is milder. fade out where R-B is very large and pixel is mid-tone
+    rb = rr - b
+    notskin = 1 - s01((rb - 70.0) / 30.0) * (1 - s01((lum - 120.0) / 40.0))
+    m = np.clip(om * (1 - iris) * bright * notskin, 0, 1)
+    m = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 0.8) * np.clip(om * (1 - iris), 0, 1)
+    # target off-white: neutral with a faint cool tint, luminance preserved but lifted slightly in the darker shaded edges
+    L = np.clip(lum * 1.02 + 4.0, 0, 246)
+    tgt = np.stack([np.clip(L * 1.0 + 3.0, 0, 255), np.clip(L * 0.995 + 1.0, 0, 255), L], axis=2)  # BGR: slight blue lift
+    k = (0.88 * m)[..., None]
+    return img * (1 - k) + tgt * k
 
 GAZE = {"l": (-10, 0), "r": (10, 0), "u": (0, -5), "ul": (-9, -5), "ur": (9, -5)}
 LIDS = {"half": dict(close=0.55), "wide": dict(wide=1.0), "low": dict(close=0.2), "warm": dict(warm=1.0)}
