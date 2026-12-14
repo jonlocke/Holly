@@ -20,11 +20,11 @@ This is a living document. Keep it up to date as the work progresses.
 
 | Area | IDs | Requirements |
 |---|---|---|
-| 1. Avatar and face | HAI-AV-01 … HAI-AV-14 | 14 |
-| 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-11 | 11 |
+| 1. Avatar and face | HAI-AV-01 … HAI-AV-16 | 16 |
+| 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-13 | 13 |
 | 3. Persona | HAI-PE-01 … HAI-PE-04 | 4 |
 | 4. Process | HAI-PR-01 … HAI-PR-02 | 2 |
-| **Total** | | **31** |
+| **Total** | | **35** |
 
 ---
 
@@ -102,6 +102,16 @@ This is a living document. Keep it up to date as the work progresses.
 - *Acceptance:* clicking the head leaves neither the head nor the chat box focused, with no caret or outline; in kiosk mode the pointer disappears after about 2 s idle and returns on movement.
 - *Added:* 14 Dec 2026. *Status:* Implemented.
 
+**HAI-AV-15: Posture by state (lean in while thinking or idle, lift and address the viewer while speaking).** While thinking (waiting for a reply, or during a filler) the head SHOULD subtly lean forward toward the viewer, and a touch while idle: a slight scale-up (about 2–4% thinking, about 1–1.5% idle), a small downward move, and the chin slightly lowered, as if leaning in to listen or consider. The idle lean SHOULD be a gentle, slow drift that comes and goes, not constant. While speaking, the head SHOULD lift and settle slightly up, with the eyes staying locked on the camera, so the assistant addresses the viewer directly; the lift SHOULD start at speech onset alongside the onset smile and return to rest after speech ends plus the existing 500 ms. Transitions MUST ease with the existing spring motion, not snap. On a 2D composite the pitch MUST be faked without distorting the face patches or revealing edges of the cut-out mask; the kiosk keeps its black background and the dashboard its transparency, and neither the top of the head nor the chin may be clipped in either layout. With prefers-reduced-motion the amplitudes MUST be reduced.
+- *Rationale:* Jon: "Maybe her head should move forward as she's thinking and idle a touch, and look up as she's talking to you directly."
+- *Acceptance:* thinking shows a clear lean-in (about 5% larger, about 8–9 px lower in 720-space, about 2% vertical squash); idle occasionally drifts into a smaller lean (up to about 50% of thinking); speaking shows the head lifted about 10 px with about 1.3% vertical stretch; no clipping or mask edges visible; reduced motion uses 40% of the amplitudes. (v3g values were about 3%, 5 px, 1.2%, 6 px and 0.8%; Jon asked for "a little more" at 16:44 GMT, done in v3h.)
+- *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3g, PR #31).
+
+**HAI-AV-16: Slow head turns, and lively head motion while speaking.** In idle and thinking the head SHOULD occasionally turn slowly left or right by about 3–5°, with varied amplitude and direction, holding each turn for a while. The gaze leads and the head follows about 140–380 ms later. While speaking, smaller turns of about 1.5–3° MAY be used as emphasis, but the assistant MUST still face and address the viewer, keep the eyes locked on the camera, and return to centre often (at phrase ends). While speaking the head MUST NOT look frozen: it SHOULD nod with the audio energy and phrase onsets (about 1.5–3° of pitch, or 3–6 px of vertical bob on stressed syllables), tilt slightly (roll about 1–3°), and sway slightly and continuously. On a 2D composite the yaw MUST be faked without distorting the face patches or revealing edges; patches and the cut-out mask move with the head; the kiosk stays black and the dashboard transparent. Reduced motion MUST use reduced amplitudes (40%).
+- *Rationale:* Jon, 16:44 GMT: "A little more, also turn to the left and right 3-5 degrees." Jon, 16:45 GMT: "Her head stays very still when she's talking." The earlier speech nods were hooked to the audio analyser but very small (measured nod range about 0.3°, bob range about 0.4 px over a 9 s speech clip).
+- *Acceptance:* idle/thinking show occasional held turns of 3–5°; during speech the nod range is about 2–3°, bob range about 3–6 px, tilt range about 2–3°, and emphasis turns stay within about 3° and return to centre in pauses; eyes stay on camera.
+- *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3h, PR #31).
+
 > **Reference implementation (Holly):** `templates/index.html` (`HollyHead`), frames in `static/holly-head/`, built by `tools/holly-head/build_frames.py`. Details are in `docs/holly-head-and-wake.md` (sections "Talking head", "Full screen", and "v2" to "v3d changes"). Lip sync uses the page's existing AnalyserNode: RMS sets mouth opening and three frequency bands pick the viseme, with a 70 ms hold and 60 ms crossfade (HAI-AV-02). Framing draws the head about 10% of the viewport height lower than centre (HAI-AV-11). The dashboard view uses an alpha WebP base with un-premultiplied hair edges (HAI-AV-12). Checks: `tools/holly-head/headless_check.js`, `headless_behaviour.js`, `cursor_check.js`, `gaze_check.js`, `onset_strip_check.js` and `contact_sheet.py`. These files are in this repository on `v1.2.0`, where PR #29 was merged.
 
 ---
@@ -163,6 +173,16 @@ This is a living document. Keep it up to date as the work progresses.
 - *Acceptance:* replies read aloud are concise; detail can stay on screen.
 - *Added:* 14 Dec 2026. *Status:* Requested (part of the persona change).
 
+**HAI-VO-12: Audible listening cues.** The assistant MUST play a short, pleasant rising beep at the moment recording actually starts, and a softer, lower beep when recording stops and the audio is submitted. This applies to the normal mic button and to the question capture after a bare wake word (and to a wake word with a question, if that path records). The cues MUST be generated in the browser (WebAudio oscillator with an envelope, about 120–180 ms), not from audio files. They MUST NOT be captured in the recording or trigger the speech detector or voice-activity detection: capture starts only after the start beep has finished. They MUST work in the full-screen kiosk and on iPad Safari, resuming the audio context on the first user gesture. They MUST NOT overlap a spoken greeting: if a greeting plays, the start beep comes after it, right before capture. An Actions toggle "Listening beeps" MUST switch the cues off and on, and MUST default to on.
+- *Rationale:* Jon: "Maybe a beep to signify the start of recording? It's hard to get Holly to listen." Without a cue, people cannot tell when Holly is ready, and start talking too early or not at all.
+- *Acceptance:* pressing Mic, or a bare "Hey Holly" after its greeting, gives a rising beep and only then starts capture; the beep is absent from the submitted audio; stopping gives the softer lower beep; the toggle persists and defaults to on.
+- *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3f, PR #31).
+
+**HAI-VO-13: Listening window that waits for the first words.** After recording starts, the assistant MUST keep listening for the user's first words for clearly longer than the end-of-speech silence (HAI-VO-06), so a short pause before speaking does not end the capture. If nothing is said within that initial window, it SHOULD stop without submitting, say or show a gentle prompt, and after a wake word listen again within its retry limit. Speech detection SHOULD adapt to the room noise rather than rely on one fixed level, and the wake-word gate SHOULD NOT drop short or softly spoken wake phrases.
+- *Rationale:* Jon: "It's hard to get Holly to listen." Before this, the question capture had no initial timeout at all and used a fixed speech level of 0.015; the wake gate dropped clips under 420 ms voiced or under voiced RMS 0.009.
+- *Acceptance / target:* initial no-speech window 6000 ms (end-of-speech silence stays 1000 ms); question speech threshold adapts between 0.008 and 0.02 (3x measured noise); wake gate 300 ms voiced and voiced RMS 0.006.
+- *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3f, PR #31).
+
 > **Reference implementation (Holly):** `templates/index.html` and `docs/holly-head-and-wake.md` (sections "Wake word", "v3b", "v3c" and "v3d changes"), all in this repository on `v1.2.0`. The wake word is "Hey Holly" (HAI-VO-02). Preloading covers 8 greetings, 5 acknowledgements and 8 fillers (HAI-VO-03). Non-speech tokens are stripped and VAD clips need at least 420 ms voiced with voiced RMS of at least 0.009 (HAI-VO-07). The `/test/` proxy locations allow bodies up to 25 MB (HAI-VO-08). Checks: `tools/holly-head/wake_match_test.js`, `wake_flow_check.js`, `greet_filler_check.js`.
 
 ---
@@ -219,3 +239,6 @@ This is a living document. Keep it up to date as the work progresses.
 |---|---|---|
 | 14 Dec 2026 | First version: 31 requirements from Jon's Holly refinements of 13–14 Dec 2026, with the maintenance rule. | Star |
 | 14 Dec 2026 | Retargeted to `v1.2.0`. Updated HAI-AV-03 (lips regression fixed in v3e, PR #31) and HAI-AV-10 (eye whites fixed in v3e, PR #31; added neutral off-white acceptance criterion). Marked HAI-PE-01 to 04 implemented on test (PR #32) and added persona placement and tool-router notes. HAI-VO-10 marked mitigated on test. | Star |
+| 14 Dec 2026 | Added HAI-VO-12 (audible listening cues: start and stop beep, kept out of the recording, Actions toggle) and HAI-VO-13 (listening window that waits for the first words), from Jon's 15:59 GMT request for a recording beep and easier listening. Implemented on holly-test in v3f, PR #31. | Star |
+| 14 Dec 2026 | Added HAI-AV-15 (posture by state: lean in while thinking or idle, lift and address the viewer while speaking), from Jon's 16:36 GMT request. Implemented on holly-test in v3g, PR #31. | Star |
+| 14 Dec 2026 | Updated HAI-AV-15 (stronger lean-in and lift, v3h) and added HAI-AV-16 (slow 3–5° head turns; lively speech-driven head motion while speaking), from Jon's 16:44 and 16:45 GMT feedback. Implemented on holly-test in v3h, PR #31. | Star |

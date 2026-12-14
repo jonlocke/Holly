@@ -126,6 +126,7 @@ body.holly-kiosk-open { overflow: hidden; }
                             <button type="button" class="actions-item" role="menuitem" data-action-for="head-kiosk-btn">Full-screen head</button>
                             <button type="button" class="actions-item" role="menuitem" data-action-for="fs-btn">Full screen on/off</button>
                             <button type="button" class="actions-item" role="menuitem" id="filler-toggle-btn">Thinking fillers: on</button>
+                            <button type="button" class="actions-item" role="menuitem" id="listen-beeps-toggle-btn">Listening beeps: on</button>
                             <button type="button" class="actions-item" role="menuitem" id="head-mode-btn">Face: Holly head</button>
                             <button type="button" class="actions-item" role="menuitem" id="closed-trades-settings-btn" aria-haspopup="true" aria-expanded="false">Settings</button>
                             <div id="closed-trades-settings" class="closed-trades-settings" hidden>
@@ -780,6 +781,14 @@ let micSampleRate = 16000;
 let micSilenceTimeoutId = null;
 let micSpeechDetected = false;
 let micRecordingToken = 0;
+let micCapturing = false;
+let micStarting = false;
+let micStartToken = 0;
+let micInitialTimeoutId = null;
+let micMaxTimeoutId = null;
+let micNoiseFloor = 0.003;
+let micThreshold = 0.015;
+const micCueLog = { startBeepMs: 0, captureStartAt: 0 };
 let isMicSubmitting = false;
 let faceStream = null;
 let faceCaptureMode = "enroll";
@@ -790,7 +799,14 @@ let currentModelLabel = {{ active_chat_model|tojson }};
 let footerStatusNote = "";
 let thinkingFocusMode = false;
 const MIC_AUTO_STOP_SILENCE_MS = 1000;
+/* v3f: before the first word, keep listening this long instead of never timing out (was: no limit).
+   Must stay well above the 1 s end-of-speech silence so a pause before speaking does not end the capture. */
+const MIC_INITIAL_WAIT_MS = 6000;
+const MIC_MAX_CAPTURE_MS = 60000;
+/* v3f: speech threshold adapts to the room noise measured before the first word (was a fixed 0.015) */
 const MIC_SPEECH_THRESHOLD = 0.015;
+const MIC_SPEECH_MIN = 0.008;
+const MIC_SPEECH_MAX = 0.02;
 const FRONTEND_TTS_AUTOPLAY = {{ "true" if frontend_tts_autoplay else "false" }};
 const DEFAULT_WEATHER_LAT = {{ default_weather_lat|tojson }};
 const DEFAULT_WEATHER_LON = {{ default_weather_lon|tojson }};
@@ -4686,6 +4702,46 @@ function clearMicSilenceTimeout() {
     }
 }
 
+function clearMicInitialTimeout() {
+    if (micInitialTimeoutId) {
+        clearTimeout(micInitialTimeoutId);
+        micInitialTimeoutId = null;
+    }
+}
+
+function clearMicMaxTimeout() {
+    if (micMaxTimeoutId) {
+        clearTimeout(micMaxTimeoutId);
+        micMaxTimeoutId = null;
+    }
+}
+
+/* v3f: no speech within MIC_INITIAL_WAIT_MS of the capture starting: stop without submitting.
+   After "Hey Holly" this counts as "didn't catch that" and she listens again (up to the usual retries). */
+function scheduleMicInitialTimeout(recordingToken) {
+    clearMicInitialTimeout();
+    micInitialTimeoutId = window.setTimeout(() => {
+        micInitialTimeoutId = null;
+        if (!isMicRecording || recordingToken !== micRecordingToken || micSpeechDetected) return;
+        const followUp = wakeFollowUp;
+        cleanupMicrophone();
+        HollyListenCue.stop();
+        if (followUp && followUp.matched) {
+            HollyWake.softBeep();
+            setMicStatus("I didn\u2019t hear anything. Ask your question\u2026");
+            if (followUp.tries < 2 && HollyWake.state.enabled) {
+                setTimeout(() => { if (wakeFollowUp && !isMicRecording && !hollyHalSpeaking) startMicrophone(); }, 700);
+            } else {
+                wakeFollowUp = null;
+                HollyHead.setListening(false);
+            }
+        } else {
+            wakeFollowUp = null;
+            setMicStatus("I didn\u2019t hear anything. Press Mic to try again.");
+        }
+    }, MIC_INITIAL_WAIT_MS);
+}
+
 function scheduleMicAutoStop(recordingToken) {
     clearMicSilenceTimeout();
     micSilenceTimeoutId = window.setTimeout(() => {
@@ -4725,7 +4781,12 @@ function cleanupMicrophone() {
     micAudioContext = null;
     micPcmChunks = [];
     micSpeechDetected = false;
+    micCapturing = false;
+    micStarting = false;
+    micStartToken += 1;
     clearMicSilenceTimeout();
+    clearMicInitialTimeout();
+    clearMicMaxTimeout();
     isMicRecording = false;
     micBtn.disabled = false;
     updateMicButtonUi();
@@ -4921,11 +4982,102 @@ async function submitRecordedSpeech(speechBlob, { filename = "speech.wav", autoS
     }
 }
 
+/* ---- v3f: listening cues. A short rising beep when recording actually starts, a softer lower beep when it stops. ---- */
+const HollyListenCue = (() => {
+    const KEY = "holly.listenBeeps";
+    let ctx = null;
+    let unlocked = false;
+    function enabled() {
+        try { return localStorage.getItem(KEY) !== "0"; } catch (_) { return true; }
+    }
+    function ui() {
+        const b = document.getElementById("listen-beeps-toggle-btn");
+        if (b) b.textContent = enabled() ? "Listening beeps: on" : "Listening beeps: off";
+    }
+    function setEnabled(on) {
+        try { localStorage.setItem(KEY, on ? "1" : "0"); } catch (_) {}
+        ui();
+    }
+    function ensure() {
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        if (!ctx || ctx.state === "closed") ctx = new Ctor();
+        return ctx;
+    }
+    /* iPad Safari only lets audio start from a user gesture: resume on the first tap/click/key */
+    function unlock() {
+        try {
+            const c = ensure();
+            if (!c) return;
+            if (c.state !== "running") {
+                const p = c.resume();
+                if (p && p.catch) p.catch(() => {});
+            }
+            const buf = c.createBuffer(1, 1, c.sampleRate || 22050);
+            const src = c.createBufferSource();
+            src.buffer = buf;
+            src.connect(c.destination);
+            src.start(0);
+            unlocked = true;
+        } catch (_) {}
+    }
+    function tone(kind) {
+        return new Promise((resolve) => {
+            if (!enabled()) { resolve(0); return; }
+            try {
+                const c = ensure();
+                if (!c) { resolve(0); return; }
+                if (c.state !== "running") { const p = c.resume(); if (p && p.catch) p.catch(() => {}); }
+                const t = c.currentTime + 0.015;
+                const g = c.createGain();
+                g.connect(c.destination);
+                const o = c.createOscillator();
+                o.type = "sine";
+                let dur;
+                if (kind === "start") {
+                    /* rising two-note chirp, 160 ms */
+                    dur = 0.16;
+                    o.frequency.setValueAtTime(784, t);
+                    o.frequency.setValueAtTime(1175, t + 0.075);
+                    g.gain.setValueAtTime(0.0001, t);
+                    g.gain.exponentialRampToValueAtTime(0.22, t + 0.015);
+                    g.gain.setValueAtTime(0.22, t + 0.12);
+                    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+                } else {
+                    /* softer, lower falling tone, 150 ms */
+                    dur = 0.15;
+                    o.frequency.setValueAtTime(587, t);
+                    o.frequency.exponentialRampToValueAtTime(440, t + dur);
+                    g.gain.setValueAtTime(0.0001, t);
+                    g.gain.exponentialRampToValueAtTime(0.09, t + 0.02);
+                    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+                }
+                o.connect(g);
+                o.start(t);
+                o.stop(t + dur + 0.02);
+                /* resolve when the tone has finished playing, plus a short tail so the speaker output dies away */
+                window.setTimeout(() => resolve(Math.round((dur + 0.015) * 1000) + 60), dur * 1000 + 15 + 60);
+            } catch (_) { resolve(0); }
+        });
+    }
+    document.addEventListener("pointerdown", unlock, { passive: true, capture: true });
+    document.addEventListener("touchend", unlock, { passive: true, capture: true });
+    document.addEventListener("keydown", unlock, { passive: true, capture: true });
+    ui();
+    document.addEventListener("DOMContentLoaded", ui);
+    return { start: () => tone("start"), stop: () => tone("stop"), enabled, setEnabled, ui,
+        toggle() { setEnabled(!enabled()); }, state: () => ({ unlocked, ctxState: ctx ? ctx.state : null }) };
+})();
+window.HollyListenCue = HollyListenCue;
+
 async function startMicrophone() {
     if (!navigator.mediaDevices?.getUserMedia) {
         appendMessage("Microphone is not supported in this browser.", "assistant");
         return;
     }
+    if (micStarting || isMicRecording) return;
+    micStarting = true;
+    const startToken = ++micStartToken;
 
     try {
         micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -4934,13 +5086,23 @@ async function startMicrophone() {
         micSpeechDetected = false;
         clearMicSilenceTimeout();
         micAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+        if (micAudioContext.state !== "running") { try { await micAudioContext.resume(); } catch (_) {} }
         micSampleRate = micAudioContext.sampleRate;
         micSourceNode = micAudioContext.createMediaStreamSource(micStream);
         micProcessorNode = micAudioContext.createScriptProcessor(4096, 1, 1);
-        setMicStatus("Listening… start speaking.");
+        micNoiseFloor = 0.003;
+        micThreshold = MIC_SPEECH_THRESHOLD;
+        setMicStatus("Get ready\u2026");
+
+        /* v3f: the start beep plays once the mic is open, and nothing is captured until it has finished,
+           so the beep is never recorded and cannot trip the speech detector. */
+        const beepMs = await HollyListenCue.start();
+        if (startToken !== micStartToken || !micStream) { micStarting = false; return; }
+        micCueLog.startBeepMs = beepMs;
+        micCueLog.captureStartAt = performance.now();
 
         micProcessorNode.onaudioprocess = (event) => {
-            if (!isMicRecording) {
+            if (!isMicRecording || !micCapturing) {
                 return;
             }
             const channelData = event.inputBuffer.getChannelData(0);
@@ -4953,15 +5115,23 @@ async function startMicrophone() {
             }
 
             const rms = Math.sqrt(sumSquares / channelData.length);
-            if (rms >= MIC_SPEECH_THRESHOLD) {
-                micSpeechDetected = true;
+            if (!micSpeechDetected && rms < micThreshold) {
+                /* track the room noise while waiting for the first word, and set the threshold from it */
+                micNoiseFloor = micNoiseFloor * 0.9 + rms * 0.1;
+                micThreshold = Math.min(MIC_SPEECH_MAX, Math.max(MIC_SPEECH_MIN, micNoiseFloor * 3));
+            }
+            if (rms >= micThreshold) {
+                if (!micSpeechDetected) {
+                    micSpeechDetected = true;
+                    clearMicInitialTimeout();
+                }
                 clearMicSilenceTimeout();
-                setMicStatus("Listening…");
+                setMicStatus("Listening\u2026");
                 return;
             }
 
             if (micSpeechDetected && !micSilenceTimeoutId) {
-                setMicStatus("Speech captured. Waiting 1 second for more…");
+                setMicStatus("Speech captured. Waiting 1 second for more\u2026");
                 scheduleMicAutoStop(micRecordingToken);
             }
         };
@@ -4970,8 +5140,17 @@ async function startMicrophone() {
         micProcessorNode.connect(micAudioContext.destination);
 
         isMicRecording = true;
+        micCapturing = true;
+        micStarting = false;
         updateMicButtonUi();
+        setMicStatus("Listening\u2026 start speaking.");
+        scheduleMicInitialTimeout(micRecordingToken);
+        clearMicMaxTimeout();
+        micMaxTimeoutId = window.setTimeout(() => {
+            if (isMicRecording && micRecordingToken === micRecordingToken) stopMicrophone({ autoSubmit: micSpeechDetected });
+        }, MIC_MAX_CAPTURE_MS);
     } catch (error) {
+        micStarting = false;
         cleanupMicrophone();
         appendMessage("Unable to access microphone. Please allow microphone permission.", "assistant");
     }
@@ -4984,7 +5163,10 @@ function stopMicrophone({ autoSubmit = true } = {}) {
     }
 
     const wavBlob = buildWavBlobFromPcmChunks();
+    const hadSpeech = micSpeechDetected;
     cleanupMicrophone();
+    /* v3f: softer, lower beep to say recording has stopped; capture is already closed so it is not recorded */
+    if (hadSpeech || !autoSubmit) HollyListenCue.stop();
     submitRecordedSpeech(wavBlob, { filename: "speech.wav", autoSubmit });
 }
 
@@ -6140,7 +6322,7 @@ const HOLLY_HEAD_BASE_URL = "{{ url_for('static', filename='holly-head/') }}";
    frame. Runtime = a handful of 2D drawImage calls per frame, capped at 30 fps
    (no ML, no WebGL), so it runs on a Pi CM4/CM5-class board. */
 const HollyHead = (() => {
-    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.webp", "m-n-rest.webp", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-l-warm.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-r-warm.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-u-warm.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ul-warm.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-ur-warm.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-c-warm.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
+    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.webp", "base.jpg", "m-n-rest.webp", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-l-warm.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-r-warm.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-u-warm.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ul-warm.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-ur-warm.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-c-warm.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
     const VISEMES = ["rest", "mbp", "slight", "ah", "eh", "ee", "oh", "oo", "fv", "ss", "th", "smile"];
     const VIEW_DROP = 0.10;
     const REST_SMILE = 0.5;     /* soft resting smile: blend of the neutral and smile mouth families */
@@ -6158,7 +6340,7 @@ const HollyHead = (() => {
         key: "c-open", prevKey: "c-open", keySince: 0, keyFade: 90,
         blinkAt: 0, blinkStart: -1, dbl: false, lid: "open",
         head: { rot: 0, tx: 0, ty: 0, yaw: 0 }, idleHead: { rot: 0, tx: 0 }, nextHead: 0, nextMicro: 0, nextIdleMicro: 0,
-        sp: { rot: { x: 0, v: 0 }, tx: { x: 0, v: 0 }, ty: { x: 0, v: 0 }, yaw: { x: 0, v: 0 } }, nod: { x: 0, v: 0 }, bob: { x: 0, v: 0 },
+        sp: { rot: { x: 0, v: 0 }, tx: { x: 0, v: 0 }, ty: { x: 0, v: 0 }, yaw: { x: 0, v: 0 }, lean: { x: 0, v: 0 }, lift: { x: 0, v: 0 }, turn: { x: 0, v: 0 } }, turn: { target: 0, holdUntil: 0, nextAt: 0, pending: null, lastSide: 0, speakSide: 0, quietSince: 0 }, speakTilt: 0, nod: { x: 0, v: 0 }, bob: { x: 0, v: 0 }, tilt: { x: 0, v: 0 },
         drift: { x: 0, y: 0, r: 0, b: 0 }, headGaze: "c", gazeChangedAt: -1e9, followDelay: 200, followAmt: 0.6, lvAvg: 0, lastOnset: 0, speakW: 0,
         wasSpeaking: false, pending: null, speakEndAt: -1e9, onset: null, onsetSmile: 0, lastThinkAt: -1e9, onsetFromThink: false, focus: false, returnToCamera: false, eyeOffX: 0, eyeOffY: 0, microX: 0, microY: 0, nextMicroSaccade: 0, lastReplyQuestion: false, lastT: 0, forced: null, eyes: "open",
     };
@@ -6174,7 +6356,7 @@ const HollyHead = (() => {
         total += 1;
         const im = new Image();
         im.decoding = "async";
-        im.onload = () => { loaded += 1; if (name === "base.webp") baseReady = true; };
+        im.onload = () => { loaded += 1; if (name === "base.jpg") baseReady = true; };
         im.onerror = () => { loaded += 1; console.warn("Holly head frame failed:", name); };
         im.src = src(name);
         imgs[name] = im;
@@ -6433,8 +6615,15 @@ const HollyHead = (() => {
             const onset = lv - st.lvAvg;
             if (speaking && onset > 0.2 && now - st.lastOnset > 230) {
                 st.lastOnset = now;
-                st.nod.v += rnd(0.05, 0.11) * Math.min(1, onset * 2.2) * (Math.random() < 0.75 ? 1 : -0.45);
-                st.bob.v += rnd(4, 9) * Math.min(1, onset * 2.2);
+                const emph = Math.min(1, onset * 2.2);
+                st.nod.v += rnd(0.55, 0.90) * emph * (Math.random() < 0.8 ? 1 : -0.4);   /* v3h: was 0.05-0.11 */
+                st.bob.v += rnd(45, 75) * emph;                                          /* v3h: was 4-9 */
+                /* v3h: small tilt and a small yaw emphasis turn on stressed syllables */
+                st.speakTilt = (Math.random() < 0.5 ? -1 : 1) * rnd(0.018, 0.045) * (0.5 + 0.5 * emph);
+                if (Math.random() < 0.6) {
+                    st.turn.speakSide = st.turn.speakSide === 0 ? (Math.random() < 0.5 ? -1 : 1) : -st.turn.speakSide;
+                    st.turn.target = st.turn.speakSide * rnd(1.5, 3.0) * Math.PI / 180 * (0.6 + 0.4 * emph);
+                }
             }
         } else {
             st.idleHead = { rot: 0, tx: 0 };
@@ -6443,9 +6632,61 @@ const HollyHead = (() => {
         spring(st.sp.tx, tgt.tx, dt, 4.6, 0.8);
         spring(st.sp.ty, tgt.ty, dt, 4.6, 0.8);
         spring(st.sp.yaw, tgt.yaw, dt, 4.6, 0.8);
+        /* v3g posture: lean in while thinking (and now and then, gently, while idle); lift to address the viewer while speaking */
+        let leanT = 0;
+        const lifted = speaking || (now - st.speakEndAt < 500);
+        if (!lifted) {
+            if (thinking) leanT = 1;
+            else if (mood === "idle") {
+                /* slow drift, period about 22 s, resting at 0 for part of each cycle so it is not constant */
+                const ph = 0.5 + 0.5 * Math.sin(now / 1000 * (2 * Math.PI / 22) + 0.8);
+                leanT = IDLE_LEAN * Math.pow(Math.max(0, (ph - 0.25) / 0.75), 1.5);
+            }
+        }
+        spring(st.sp.lean, leanT, dt, 2.6, 0.9);
+        spring(st.sp.lift, lifted && (speaking || !thinking) ? 1 : 0, dt, 3.4, 0.85);
+        /* v3h: slow head turns (yaw). Idle/thinking: occasional 3-5 deg turns, held a while; the head follows the gaze
+           140-380 ms after it moves (same delay as the existing head-follow). Speaking: small emphasis turns that
+           return to centre at phrase ends. */
+        const D2R = Math.PI / 180;
+        if (st.turn.lock) { st.turn.pending = null; st.turn.holdUntil = now + 60000; }
+        if (gazeChanged && !reduced && (mood === "idle" || mood === "think" || mood === "listen")) {
+            const side = { l: -1, ul: -1, r: 1, ur: 1 }[st.gaze] || 0;
+            if (side !== 0 && Math.random() < 0.75) st.turn.pending = { at: st.gazeChangedAt + st.followDelay, side, deg: rnd(3, 5) };
+            else if (side === 0 && Math.random() < 0.6) st.turn.pending = { at: st.gazeChangedAt + st.followDelay, side: 0, deg: 0 };
+        }
+        if (speaking) {
+            const lv2 = st.norm || 0;
+            if (lv2 < 0.12) { if (!st.turn.quietSince) st.turn.quietSince = now; if (now - st.turn.quietSince > 280) st.turn.target = 0; }
+            else st.turn.quietSince = 0;
+        } else {
+            st.turn.quietSince = 0;
+            if (st.turn.pending && now >= st.turn.pending.at) {
+                const pd = st.turn.pending; st.turn.pending = null;
+                if (pd.side === 0) { st.turn.target = 0; st.turn.nextAt = now + rnd(2500, 6000); }
+                else { st.turn.target = pd.side * pd.deg * D2R; st.turn.lastSide = pd.side; st.turn.holdUntil = now + rnd(1800, 4200); }
+            } else if (mood === "idle" || mood === "think" || mood === "listen") {
+                if (st.turn.holdUntil && now >= st.turn.holdUntil) { st.turn.target = 0; st.turn.holdUntil = 0; st.turn.nextAt = now + rnd(2500, 7000); }
+                else if (!st.turn.holdUntil && now >= st.turn.nextAt) {
+                    /* spontaneous turn, varied amplitude and direction */
+                    const side = st.turn.lastSide && Math.random() < 0.6 ? -st.turn.lastSide : (Math.random() < 0.5 ? -1 : 1);
+                    st.turn.target = side * rnd(3, 5) * D2R; st.turn.lastSide = side;
+                    st.turn.holdUntil = now + rnd(1800, 4200);
+                }
+            } else {
+                st.turn.target = 0;
+            }
+            if (lifted) st.turn.target = 0;
+        }
+        if (reduced && !speaking) { /* keep turns, smaller via pAmp in draw */ }
+        spring(st.sp.turn, reduced ? st.turn.target * 1 : st.turn.target, dt, speaking ? 4.2 : 2.4, 0.95);
+        st.speakTilt += ((speaking ? st.speakTilt : 0) - 0) * 0;
         spring(st.nod, 0, dt, 11, 0.55);
         spring(st.bob, 0, dt, 10, 0.6);
         st.head.rot = st.sp.rot.x; st.head.tx = st.sp.tx.x; st.head.ty = st.sp.ty.x; st.head.yaw = st.sp.yaw.x;
+        spring(st.tilt, speaking ? st.speakTilt : 0, dt, 3.2, 0.8);
+        if (!speaking) st.speakTilt = 0;
+        else st.speakTilt *= Math.exp(-dt / 1.6);
         /* layered drift: summed sines at unrelated frequencies, slowly wandering in amplitude */
         const s = now / 1000;
         const amp = (a, b, c, p) => 0.7 + 0.3 * Math.sin(s * a + p) * Math.sin(s * b + c);
@@ -6455,6 +6696,10 @@ const HollyHead = (() => {
         const br = 0.5 + 0.5 * Math.sin(s * 1.42 + 0.3 * Math.sin(s * 0.19));
         st.drift.b = (br * br * (3 - 2 * br) - 0.5) * 0.008 + Math.sin(s * 0.41 + 1.7) * 0.0012;
     }
+    /* v3g: posture amounts. lean 1 = thinking lean-in; lift 1 = speaking lift */
+    /* v3h: v3g amplitudes increased about 1.6-1.8x */
+    const THINK_LEAN_SCALE = 0.05, IDLE_LEAN = 0.5, LEAN_DOWN_PX = 8.5, LEAN_SQUASH = 0.02;
+    const LIFT_UP_PX = 10, LIFT_SCALE = 0.008, LIFT_STRETCH = 0.013;
     function ease(u) { u = Math.min(1, Math.max(0, u)); return u * u * (3 - 2 * u); }
     function spring(o, target, dt, w, z) {
         /* damped spring; z < 1 gives a slight overshoot and settle */
@@ -6484,11 +6729,23 @@ const HollyHead = (() => {
         const sway = reduced ? 0 : 1;
         const H = st.head;
         const D = st.drift;
-        const dx = sway * (D.x + H.tx);
+        /* v3h: speaking sway so she is never frozen, plus the stronger vertical bob */
+        const spk = st.speakW * (reduced ? 0.4 : 1);
+        const ts = now / 1000;
+        const swayX = spk * (Math.sin(ts * 1.9 + 0.5) * 2.2 + Math.sin(ts * 3.1 + 2.0) * 1.0);
+        const swayR = spk * (Math.sin(ts * 1.3 + 1.2) * 0.012 + Math.sin(ts * 2.3) * 0.005);
+        const dx = sway * (D.x + H.tx) + swayX;
         const dy = sway * (D.y + H.ty + st.bob.x * 0.9 - level * 2.5 * st.speakW);
-        const rot = sway * (D.r + H.rot + st.nod.x);
+        const rot = sway * (D.r + H.rot + st.nod.x + st.tilt.x);
         const breathe = 1 + sway * D.b;
         const squeeze = 1 - 0.012 * Math.abs(H.yaw) * sway;
+        /* v3g: fake pitch. Lean in = scale up + move down + slight vertical squash (chin lowered);
+           lift = move up + tiny scale + slight vertical stretch. Reduced motion: 40% of the amplitudes. */
+        const pAmp = reduced ? 0.4 : 1;
+        const lean = Math.max(0, st.sp.lean.x) * pAmp;
+        const lift = Math.max(0, st.sp.lift.x) * pAmp;
+        const pScale = 1 + THINK_LEAN_SCALE * lean - LIFT_SCALE * lift;
+        const pSy = 1 - LEAN_SQUASH * lean + LIFT_STRETCH * lift;
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         if (opts.transparent) {
@@ -6505,11 +6762,20 @@ const HollyHead = (() => {
         const size = Math.min(cw, ch) * (opts.zoom || 1);
         const k = size / META.size;
         const unit = Math.min(cw, ch) / 720;
-        ctx.translate(cw / 2 + dx * unit, ch / 2 + ch * VIEW_DROP + dy * unit);
-        ctx.rotate(rot);
-        ctx.scale(breathe * squeeze, breathe);
+        const pDy = (LEAN_DOWN_PX * lean - LIFT_UP_PX * lift) * unit;   /* v3g */
+        ctx.translate(cw / 2 + dx * unit, ch / 2 + ch * VIEW_DROP + dy * unit + pDy);
+        ctx.rotate(rot + swayR);
+        ctx.scale(breathe * squeeze * pScale, breathe * pScale * pSy);
+        /* v3h: fake yaw. Shift toward the turn, narrow the head slightly, and skew vertically so the far side
+           rises a touch; applied to the whole composite, so patches and the mask move together. */
+        const yawA = st.sp.turn.x * pAmp;
+        const sn = Math.sin(yawA);
+        ctx.transform(1 - 0.9 * sn * sn, -0.42 * sn, 0, 1, sn * 110 * k, 0);
         const ox = -size / 2, oy = -size / 2;
-        ctx.drawImage(imgs["base.webp"] || imgs["base.jpg"], ox, oy, size, size);
+        /* v3e: composite on the original JPEG face pixels, as in v3c;
+           the matte is applied only at the end, as a destination-in step, for the transparent dashboard head */
+        ctx.drawImage(imgs["base.jpg"] || imgs["base.webp"], ox, oy, size, size);
+        st.maskRect = [ox, oy, size];
         const putAt = (name, box, al, ddx, ddy) => {
             if (!name || al < 0.02) return;
             const im = patch(name);
@@ -6521,7 +6787,7 @@ const HollyHead = (() => {
         const put = (name, box, al) => putAt(name, box, al, 0, 0);
         /* speaking: counter-move the eyes against head sway, nods and turns so they stay locked on the viewer, plus ~1 px micro-saccades */
         if (st.focus && !reduced) {
-            const cx0 = -dx - rot * 220;
+            const cx0 = -dx - rot * 220 - Math.sin(st.sp.turn.x * pAmp) * 110;
             const cy0 = -dy;
             if (now >= st.nextMicroSaccade) {
                 st.microX = rnd(-1.1, 1.1); st.microY = rnd(-0.7, 0.7);
@@ -6529,7 +6795,7 @@ const HollyHead = (() => {
             }
             st.eyeOffX += ((cx0 + st.microX) - st.eyeOffX) * 0.5;
             st.eyeOffY += ((cy0 + st.microY) - st.eyeOffY) * 0.5;
-            st.eyeOffX = Math.max(-7, Math.min(7, st.eyeOffX));
+            st.eyeOffX = Math.max(-12, Math.min(12, st.eyeOffX));
             st.eyeOffY = Math.max(-7, Math.min(7, st.eyeOffY));
         } else {
             st.eyeOffX += (0 - st.eyeOffX) * 0.15;
@@ -6576,6 +6842,13 @@ const HollyHead = (() => {
         mouthFam("n", 1 - wS);
         mouthFam("s", wS);
         mouthFam("w", wW);
+        if (opts.transparent && imgs["base.webp"] && st.maskRect) {
+            /* v3e: cut the silhouette with the matte alpha only; face pixels (lips included) stay as composited */
+            ctx.save();
+            ctx.globalCompositeOperation = "destination-in";
+            ctx.drawImage(imgs["base.webp"], st.maskRect[0], st.maskRect[1], st.maskRect[2], st.maskRect[2]);
+            ctx.restore();
+        }
         ctx.restore();
         if (opts.round && !opts.transparent) {
             const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.40, cw / 2, ch / 2, Math.min(cw, ch) / 2);
@@ -6614,6 +6887,8 @@ const HollyHead = (() => {
             else if (i.greeting) cue("smile", 2200, 0.7);
         },
         force(o) { st.forced = o || null; st.nextSaccade = 0; },
+        posture() { return { lean: st.sp.lean.x, lift: st.sp.lift.x, pose: st.pose, turnDeg: st.sp.turn.x * 180 / Math.PI, rotDeg: (st.head.rot + st.nod.x + st.tilt.x) * 180 / Math.PI, bob: st.bob.x, ty: st.head.ty, norm: st.norm || 0 }; },
+        debugTurn(deg, holdMs) { st.turn.lock = deg !== 0; st.turn.pending = null; st.turn.target = deg * Math.PI / 180; st.turn.holdUntil = performance.now() + (holdMs || 60000); },
     };
 })();
 
@@ -6800,7 +7075,7 @@ const HollyWake = (() => {
         inSpeech: false, chunks: [], preroll: [], noise: 0.004, above: 0, silentMs: 0,
         speechMs: 0, busy: false, energySum: 0, energyN: 0, voicedMs: 0, lastHollySpeech: 0, detections: 0, sent: 0,
     };
-    const START_MIN = 0.012, MIN_VOICED_MS = 420, MIN_VOICED_RMS = 0.009, END_SILENCE_MS = 650, MIN_MS = 350, MAX_MS = 7000, PREROLL_MS = 350;
+    const START_MIN = 0.012, MIN_VOICED_MS = 300, MIN_VOICED_RMS = 0.006, END_SILENCE_MS = 650, MIN_MS = 350, MAX_MS = 7000, PREROLL_MS = 350;
 
     function matchWake(text) {
         const t = String(text || "").trim();
@@ -6954,7 +7229,7 @@ const HollyWake = (() => {
                 setMicStatus("Hey Holly heard.");
                 HollyGreet.warm();
                 await HollyGreet.speak();
-                beep();
+                /* v3f: no beep here; the start-of-recording cue plays once the mic is open, after the greeting */
                 setMicStatus("Listening\u2026 ask your question.");
                 HollyHead.setListening(true);
                 wakeFollowUp = { matched: true, tries: 0 };
@@ -7352,6 +7627,11 @@ function submitWakePrompt(transcript) {
     })();
     HollyFS.sync();
     setHollyAvatarMode(hollyAvatarMode);
+    const listenBeepsBtn = document.getElementById("listen-beeps-toggle-btn");
+    if (listenBeepsBtn) {
+        HollyListenCue.ui();
+        listenBeepsBtn.addEventListener("click", () => { HollyListenCue.toggle(); setMobileActionsOpen(false); });
+    }
     const fillerBtn = document.getElementById("filler-toggle-btn");
     if (fillerBtn) fillerBtn.addEventListener("click", () => HollyFiller.toggle());
     HollyFiller.ui();
