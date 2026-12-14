@@ -8,6 +8,13 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='20261125-ios-tts4') }}" />
     <script src="{{ url_for('static', filename='vendor/marked/marked.min.js') }}"></script>
     <script src="{{ url_for('static', filename='vendor/dompurify/purify.min.js') }}"></script>
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black" />
+<meta name="apple-mobile-web-app-title" content="Holly" />
+<meta name="theme-color" content="#000000" />
+<link rel="manifest" href="{{ url_for('web_manifest') }}" />
+<link rel="apple-touch-icon" href="{{ url_for('holly_icon') }}" />
 
 <style id="holly-head-wake-css">
 .wake-btn { display: inline-flex; align-items: center; gap: 6px; }
@@ -15,14 +22,18 @@
 .wake-btn.wake-on .wake-dot { background: #ff3b3b; box-shadow: 0 0 8px #ff3b3b; animation: wake-pulse 1.6s ease-in-out infinite; }
 @keyframes wake-pulse { 50% { opacity: .45; } }
 .holly-avatar-stage.is-head { border-radius: 50%; overflow: hidden; background: #000; }
-.holly-kiosk { position: fixed; inset: 0; z-index: 200; background: #000; display: flex; align-items: center; justify-content: center; }
+.holly-kiosk { position: fixed; inset: 0; z-index: 200; background: #000; display: flex; align-items: center; justify-content: center; overscroll-behavior: none; touch-action: manipulation; }
 .holly-kiosk[hidden] { display: none; }
 .holly-kiosk canvas { width: 100vw; height: 100vh; height: 100dvh; display: block; }
-.holly-kiosk-bar { position: absolute; top: 10px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; font: 14px/1.2 system-ui, sans-serif; color: #9ab; pointer-events: none; }
+.holly-kiosk-bar { position: absolute; top: max(10px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 14px/1.2 system-ui, sans-serif; color: #9ab; pointer-events: none; }
 .holly-kiosk-bar > * { pointer-events: auto; background: rgba(20,24,30,.55); border: 1px solid rgba(255,255,255,.12); color: #cde; border-radius: 16px; padding: 6px 12px; cursor: pointer; }
 body.wake-listening #kiosk-wake { color: #ff8b8b; border-color: rgba(255,80,80,.5); }
-.holly-kiosk-caption { position: absolute; bottom: 14px; left: 8%; right: 8%; text-align: center; color: #dfe8f0; font: 18px/1.35 system-ui, sans-serif; text-shadow: 0 1px 3px #000; pointer-events: none; }
+.holly-kiosk-caption { position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); left: 8%; right: 8%; text-align: center; color: #dfe8f0; font: 18px/1.35 system-ui, sans-serif; text-shadow: 0 1px 3px #000; pointer-events: none; }
 body.holly-kiosk-open { overflow: hidden; }
+/* head view: no text selection, no long-press callout, no tap flash */
+.holly-kiosk, .holly-kiosk *, .holly-avatar-stage.is-head, .holly-avatar-stage.is-head * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.holly-kiosk canvas, .holly-avatar-stage.is-head canvas { -webkit-user-drag: none; }
+.holly-kiosk:fullscreen, .holly-kiosk:-webkit-full-screen { background: #000; }
 </style>
 <!-- HOLLY_HEAD_INLINE -->
 </head>
@@ -30,7 +41,7 @@ body.holly-kiosk-open { overflow: hidden; }
 <canvas id="ascii-rain" class="ascii-rain" aria-hidden="true"></canvas>
 <div id="holly-kiosk" class="holly-kiosk" hidden>
     <canvas id="holly-kiosk-canvas" aria-label="Holly"></canvas>
-    <div class="holly-kiosk-bar"><button type="button" id="kiosk-wake">Hey Holly off</button><button type="button" id="holly-kiosk-close" aria-label="Close full-screen head">Close</button></div>
+    <div class="holly-kiosk-bar"><button type="button" id="kiosk-wake">Hey Holly off</button><button type="button" id="kiosk-fs" data-fs-toggle data-fs-on="Full screen" data-fs-off="Exit full screen" aria-pressed="false">Full screen</button><button type="button" id="holly-kiosk-close" aria-label="Close full-screen head">Close</button></div>
     <div id="holly-kiosk-caption" class="holly-kiosk-caption" aria-live="polite"></div>
 </div>
 
@@ -41,6 +52,7 @@ body.holly-kiosk-open { overflow: hidden; }
         <div class="console-top-links">
             <button type="button" id="wake-btn" class="console-link wake-btn" aria-pressed="false" title="Turn on the Hey Holly wake word"><span class="wake-dot" aria-hidden="true"></span>Hey Holly</button>
             <button type="button" id="head-kiosk-btn" class="console-link" title="Full-screen talking head">Head</button>
+            <button type="button" id="fs-btn" class="console-link" data-fs-toggle data-fs-on="Full screen" data-fs-off="Exit full screen" aria-pressed="false" title="Full screen on/off">Full screen</button>
             <button type="button" id="account-btn" class="console-link">Account</button>
             <button type="button" id="face-verify-btn" class="console-link">Face</button>
             <div class="voice-control">
@@ -106,6 +118,7 @@ body.holly-kiosk-open { overflow: hidden; }
                             <button type="button" class="actions-item" role="menuitem" data-action-for="logout-btn">Logout</button>
                             <button type="button" class="actions-item" role="menuitem" data-action-for="wake-btn">Hey Holly on/off</button>
                             <button type="button" class="actions-item" role="menuitem" data-action-for="head-kiosk-btn">Full-screen head</button>
+                            <button type="button" class="actions-item" role="menuitem" data-action-for="fs-btn">Full screen on/off</button>
                             <button type="button" class="actions-item" role="menuitem" id="head-mode-btn">Face: Holly head</button>
                             <button type="button" class="actions-item" role="menuitem" id="closed-trades-settings-btn" aria-haspopup="true" aria-expanded="false">Settings</button>
                             <div id="closed-trades-settings" class="closed-trades-settings" hidden>
@@ -5523,6 +5536,7 @@ function trimMessages() {
 /* ---------------- Append Message ---------------- */
 
 function appendMessage(content, role) {
+    try { if (role === "user") HollyHead.onUser(content); } catch (_) {}
     const msg = document.createElement("div");
     msg.className = "message " + role;
 
@@ -5944,6 +5958,7 @@ function streamResponse(message, shouldSpeakReply = false, useProcessingPrelude 
             stopBtn.disabled = true;
             setAvatarState("smiling");
 
+            try { HollyHead.onReply(speechText); } catch (_) {}
             cacheAssistantAudio(speechText, speakerButton, useProcessingPrelude, shouldSpeakReply);
             resetUi();
         }
@@ -6068,43 +6083,55 @@ setAvatarState("smiling");
 const HOLLY_HEAD_BASE_URL = "{{ url_for('static', filename='holly-head/') }}";
 /* ---------------- Holly talking head + "Hey Holly" wake word ---------------- */
 /* Original, non-likeness portrait; frames are pre-rendered offline by
-   tools/holly-head/build_frames.py. Runtime cost: a few drawImage calls per
-   frame, capped at 30 fps, so it runs on a Pi CM4/CM5-class board. */
+   tools/holly-head/build_frames.py as small feathered WebP patches over one base
+   frame. Runtime = a handful of 2D drawImage calls per frame, capped at 30 fps
+   (no ML, no WebGL), so it runs on a Pi CM4/CM5-class board. */
 const HollyHead = (() => {
-    const META = {"size": 720, "mouthBox": [253, 316, 478, 499], "eyeBox": [246, 190, 478, 274]};
+    const META = {"size": 720, "mouthBox": [264, 330, 461, 495], "eyeBox": [250, 213, 475, 274], "browBox": [276, 184, 450, 229], "files": ["base.jpg", "m-n-mbp.webp", "m-n-slight.webp", "m-n-ah.webp", "m-n-eh.webp", "m-n-ee.webp", "m-n-oh.webp", "m-n-oo.webp", "m-n-fv.webp", "m-n-ss.webp", "m-n-th.webp", "m-n-smile.webp", "m-s-rest.webp", "m-s-mbp.webp", "m-s-slight.webp", "m-s-ah.webp", "m-s-eh.webp", "m-s-ee.webp", "m-s-oh.webp", "m-s-oo.webp", "m-s-fv.webp", "m-s-ss.webp", "m-s-th.webp", "m-s-smile.webp", "m-w-rest.webp", "m-w-mbp.webp", "m-w-slight.webp", "m-w-ah.webp", "m-w-eh.webp", "m-w-ee.webp", "m-w-oh.webp", "m-w-oo.webp", "m-w-fv.webp", "m-w-ss.webp", "m-w-th.webp", "m-w-smile.webp", "e-l-open.webp", "e-l-half.webp", "e-l-wide.webp", "e-l-low.webp", "e-r-open.webp", "e-r-half.webp", "e-r-wide.webp", "e-r-low.webp", "e-u-open.webp", "e-u-half.webp", "e-u-wide.webp", "e-u-low.webp", "e-ul-open.webp", "e-ul-half.webp", "e-ul-wide.webp", "e-ul-low.webp", "e-ur-open.webp", "e-ur-half.webp", "e-ur-wide.webp", "e-ur-low.webp", "e-c-half.webp", "e-c-wide.webp", "e-c-low.webp", "e-closed.webp", "b-up.webp", "b-frown.webp", "b-wry.webp"]};
     const VISEMES = ["rest", "mbp", "slight", "ah", "eh", "ee", "oh", "oo", "fv", "ss", "th", "smile"];
-    const EYES = ["half", "closed", "wide"];
-    const imgs = { mouth: {}, eyes: {} };
+    const VIEW_DROP = 0.10;               /* head sits ~10% of the viewport height lower */
+    const imgs = {};
     let loaded = 0;
     let total = 0;
-    let ready = false;
+    let baseReady = false;
     const st = {
-        viseme: "rest", prev: "rest", fade: 1, since: 0, lastLevel: 0,
-        blinkAt: 0, blinkStart: -1, eyes: "open", lastDraw: 0, mouthOpen: 0,
+        viseme: "rest", prev: "rest", fade: 1, since: 0, lastLevel: 0, mouthOpen: 0,
         pose: "", listening: false, wakeFlashUntil: 0,
+        E: { smile: 0, up: 0, frown: 0, wry: 0 }, cues: [], mood: "",
+        gaze: "c", thinkGaze: "ur", nextSaccade: 0,
+        key: "c-open", prevKey: "c-open", keySince: 0, keyFade: 90,
+        blinkAt: 0, blinkStart: -1, dbl: false, lid: "open",
+        head: { rot: 0, tx: 0, ty: 0, yaw: 0 }, idleHead: { rot: 0, tx: 0 }, nextHead: 0, nextMicro: 0, nextIdleMicro: 0,
+        wasSpeaking: false, pending: null, lastReplyQuestion: false, lastT: 0, forced: null, eyes: "open",
     };
     let freq = null;
     let tbuf = null;
+    const rnd = (a, b) => a + Math.random() * (b - a);
     function src(name) {
         const inline = window.HOLLY_HEAD_INLINE;
         if (inline && inline[name]) return inline[name];
-        return HOLLY_HEAD_BASE_URL + name + "?v=20261214a";
+        return HOLLY_HEAD_BASE_URL + name + "?v=20261214c";
     }
-    function load(name, cb) {
+    function load(name) {
         total += 1;
         const im = new Image();
         im.decoding = "async";
-        im.onload = () => { loaded += 1; if (loaded === total) { ready = true; } };
-        im.onerror = () => console.warn("Holly head frame failed:", name);
+        im.onload = () => { loaded += 1; if (name === "base.jpg") baseReady = true; };
+        im.onerror = () => { loaded += 1; console.warn("Holly head frame failed:", name); };
         im.src = src(name);
-        cb(im);
+        imgs[name] = im;
     }
     function init() {
         if (total) return;
-        load("base.jpg", (im) => { imgs.base = im; });
-        VISEMES.forEach((v) => load("mouth-" + v + ".jpg", (im) => { imgs.mouth[v] = im; }));
-        EYES.forEach((e) => load("eyes-" + e + ".jpg", (im) => { imgs.eyes[e] = im; }));
+        load("base.jpg");
+        META.files.forEach((f) => { if (f !== "base.jpg") load(f); });
         st.blinkAt = performance.now() + 1500;
+        st.nextHead = performance.now() + 4000;
+        st.nextIdleMicro = performance.now() + 9000;
+    }
+    function patch(name) {
+        const im = imgs[name];
+        return im && im.complete && im.naturalWidth ? im : null;
     }
     function band(analyser, lo, hi) {
         const ctx = analyser.context;
@@ -6153,39 +6180,171 @@ const HollyHead = (() => {
         if (level > 0.48) return l > 0.58 ? "oh" : (m > 0.42 ? "eh" : "th");
         return l > 0.62 ? "oo" : (m > 0.44 ? "ee" : "slight");
     }
-    function updateEyes(now) {
-        if (st.blinkStart < 0 && now >= st.blinkAt) st.blinkStart = now;
-        if (st.blinkStart >= 0) {
-            const t = now - st.blinkStart;
-            if (t < 45) return "half";
-            if (t < 110) return "closed";
-            if (t < 160) return "half";
-            st.blinkStart = -1;
-            st.blinkAt = now + 2200 + Math.random() * 4200;
-        }
-        if (st.listening || now < st.wakeFlashUntil) return "wide";
-        if (st.pose === "thinking") return "half";
-        return "open";
+
+    /* ---- behaviour: expressions, gaze, blinks, head motion ---- */
+    function cue(k, ms, v) {
+        const now = performance.now();
+        st.cues.push({ k, v: v == null ? 0.7 : v, until: now + ms });
+        if (st.cues.length > 8) st.cues.shift();
     }
+    function pick(list) {
+        let t = 0;
+        list.forEach((x) => { t += x[1]; });
+        let r = Math.random() * t;
+        for (const x of list) { r -= x[1]; if (r <= 0) return x[0]; }
+        return list[0][0];
+    }
+    function onSpeakStart(now) {
+        const p = st.pending;
+        st.pending = null;
+        if (p && p.greeting) cue("smile", 2300, 0.75);
+        if (p && p.question) cue("up", 1800, 0.6);
+        st.nextMicro = now + rnd(900, 1800);
+        st.nextSaccade = now + rnd(1200, 2400);
+        st.gaze = "c";
+    }
+    function onSpeakEnd(now) {
+        if (st.lastReplyQuestion) cue("up", 2200, 0.6); else cue("smile", 2600, 0.7);
+        st.nextSaccade = now + rnd(700, 1400);
+    }
+    function update(now, opts) {
+        const dt = st.lastT ? Math.min(0.1, (now - st.lastT) / 1000) : 0.033;
+        st.lastT = now;
+        const reduced = prefersReducedAvatarMotion();
+        const speaking = !!opts.speaking;
+        const thinking = !speaking && st.pose === "thinking";
+        const listening = !speaking && !thinking && (st.listening || now < st.wakeFlashUntil);
+        const mood = speaking ? "speak" : thinking ? "think" : listening ? "listen" : "idle";
+        if (speaking && !st.wasSpeaking) onSpeakStart(now);
+        if (!speaking && st.wasSpeaking) onSpeakEnd(now);
+        st.wasSpeaking = speaking;
+        if (mood !== st.mood) {
+            st.mood = mood;
+            st.nextSaccade = now + rnd(100, 500);
+            if (mood === "think") st.thinkGaze = Math.random() < 0.5 ? "ur" : "ul";
+        }
+        const F = st.forced;
+        /* expression targets */
+        const T = { smile: 0, up: 0, frown: 0, wry: 0 };
+        if (F && F.E) {
+            Object.assign(T, F.E);
+        } else {
+            if (thinking) T.frown = 0.6;
+            if (listening) T.up = 0.3;
+            st.cues = st.cues.filter((c) => now < c.until);
+            st.cues.forEach((c) => { T[c.k] = Math.max(T[c.k], c.v); });
+            if (!reduced) {
+                if (speaking && now >= st.nextMicro) {
+                    const m = pick([["up", 3], ["smile", 2], ["wry", 1.2], ["frown", 0.6]]);
+                    cue(m, rnd(450, 900), m === "frown" ? 0.3 : rnd(0.3, 0.5));
+                    st.nextMicro = now + rnd(1800, 4600);
+                }
+                if (mood === "idle" && now >= st.nextIdleMicro) {
+                    cue(pick([["smile", 3], ["wry", 1.5], ["up", 1]]), rnd(1100, 1900), rnd(0.3, 0.5));
+                    st.nextIdleMicro = now + rnd(9000, 20000);
+                }
+            }
+        }
+        ["smile", "up", "frown", "wry"].forEach((k) => {
+            const rate = 1 - Math.exp(-dt / (T[k] > st.E[k] ? 0.12 : 0.28));
+            st.E[k] += (T[k] - st.E[k]) * rate;
+        });
+        /* gaze */
+        if (F && F.gaze) {
+            st.gaze = F.gaze;
+        } else if (mood === "listen") {
+            st.gaze = "c";
+        } else if (reduced) {
+            st.gaze = "c";
+        } else if (now >= st.nextSaccade) {
+            if (mood === "think") {
+                st.gaze = pick([[st.thinkGaze, 3], ["u", 1], [st.thinkGaze === "ur" ? "ul" : "ur", 0.7]]);
+                st.nextSaccade = now + rnd(1300, 2900);
+            } else if (mood === "speak") {
+                if (st.gaze === "c") { st.gaze = Math.random() < 0.4 ? pick([["l", 1], ["r", 1], ["u", 1.2], ["ul", 0.6], ["ur", 0.6]]) : "c"; st.nextSaccade = now + (st.gaze === "c" ? rnd(1800, 3800) : rnd(350, 800)); }
+                else { st.gaze = "c"; st.nextSaccade = now + rnd(1800, 4200); }
+            } else {
+                const g = pick([["c", 3.2], ["l", 1.2], ["r", 1.2], ["u", 0.8], ["ul", 1], ["ur", 1]]);
+                st.gaze = g;
+                st.nextSaccade = now + (g === "c" ? rnd(1400, 3600) : rnd(900, 2300));
+            }
+        }
+        /* blink */
+        let lid = "open";
+        if (F && F.lid) {
+            lid = F.lid;
+        } else {
+            if (st.blinkStart < 0 && now >= st.blinkAt) st.blinkStart = now;
+            if (st.blinkStart >= 0) {
+                const t = now - st.blinkStart;
+                if (t < 40) lid = "half";
+                else if (t < 105) lid = "closed";
+                else if (t < 150) lid = "half";
+                else {
+                    st.blinkStart = -1;
+                    if (!st.dbl && Math.random() < 0.15) { st.dbl = true; st.blinkAt = now + 140; }
+                    else { st.dbl = false; st.blinkAt = now + (thinking ? 1800 : 2300) + Math.random() * 4300; }
+                }
+            }
+            if (lid === "open") {
+                if (st.E.up > 0.45 || (listening && now < st.wakeFlashUntil)) lid = "wide";
+                else if (st.E.frown > 0.4) lid = "low";
+            }
+        }
+        st.lid = lid;
+        st.eyes = lid;
+        const key = lid === "closed" ? "closed" : st.gaze + "-" + lid;
+        if (key !== st.key) {
+            st.prevKey = st.key; st.key = key; st.keySince = now;
+            st.keyFade = (lid === "half" || lid === "closed" || st.prevKey === "closed" || /-half$/.test(st.prevKey)) ? 24 : 90;
+        }
+        /* head: gaze-led offsets, idle tilts and turns, thinking tilt, attentive tilt */
+        const gx = { l: -1, r: 1, ul: -1, ur: 1 }[st.gaze] || 0;
+        const gu = st.gaze.indexOf("u") >= 0 ? 1 : 0;
+        const tgt = { rot: 0, tx: gx * 4, ty: -gu * 2, yaw: gx * 0.5 };
+        if (!reduced) {
+            if (mood === "think") tgt.rot = (st.thinkGaze === "ur" ? 1 : -1) * 0.035;
+            else if (mood === "listen") tgt.rot = 0.02;
+            else if (mood === "idle") {
+                if (now >= st.nextHead) {
+                    if (st.idleHead.rot || st.idleHead.tx) { st.idleHead = { rot: 0, tx: 0 }; st.nextHead = now + rnd(3500, 8000); }
+                    else {
+                        const sd = Math.random() < 0.5 ? -1 : 1;
+                        st.idleHead = { rot: sd * rnd(0.025, 0.05), tx: sd * rnd(-4, 9) };
+                        st.nextHead = now + rnd(2200, 4200);
+                    }
+                }
+                tgt.rot += st.idleHead.rot; tgt.tx += st.idleHead.tx;
+            } else if (mood === "speak") {
+                tgt.rot += Math.sin(now / 1000 * 0.9) * 0.012;
+            }
+        }
+        const hr = 1 - Math.exp(-dt / 0.45);
+        ["rot", "tx", "ty", "yaw"].forEach((k) => { st.head[k] += (tgt[k] - st.head[k]) * hr; });
+    }
+    function viewDrop() { return VIEW_DROP; }
     /* opts: { level, speaking, analyser, fake, round, zoom } */
     function draw(ctx, cw, ch, now, opts) {
-        if (!ready) return false;
+        if (!baseReady) return false;
         const level = opts.speaking ? opts.level : 0;
-        const target = classify(level, opts.analyser, now, opts.fake);
+        const target0 = classify(level, opts.analyser, now, opts.fake);
+        const target = (st.forced && st.forced.viseme) || target0;
         if (target !== st.viseme && now - st.since > 70) {
             st.prev = st.viseme; st.viseme = target; st.since = now; st.fade = 0;
         }
         st.fade = Math.min(1, (now - st.since) / 60);
         st.lastLevel = st.norm || 0;
         st.mouthOpen += ((opts.speaking ? (st.norm || 0) : 0) - st.mouthOpen) * 0.5;
-        st.eyes = updateEyes(now);
+        update(now, opts);
         const reduced = prefersReducedAvatarMotion();
         const s = now / 1000;
         const sway = reduced ? 0 : 1;
-        const dx = sway * (Math.sin(s * 0.53) * 4 + Math.sin(s * 1.31) * 1.5);
-        const dy = sway * (Math.sin(s * 0.71) * 3 - level * 4);
-        const rot = sway * (Math.sin(s * 0.37) * 0.012 + (st.pose === "thinking" ? 0.03 : 0) + level * 0.01 * Math.sin(s * 7));
+        const H = st.head;
+        const dx = sway * (Math.sin(s * 0.53) * 3 + Math.sin(s * 1.31) * 1.2) + H.tx * sway;
+        const dy = sway * (Math.sin(s * 0.71) * 2.5 - level * 4 + Math.sin(s * 1.6) * 1.2) + H.ty * sway;
+        const rot = sway * (Math.sin(s * 0.37) * 0.008 + H.rot + level * 0.008 * Math.sin(s * 7));
         const breathe = 1 + sway * Math.sin(s * 1.6) * 0.004;
+        const squeeze = 1 - 0.012 * Math.abs(H.yaw) * sway;
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.fillStyle = "#000";
@@ -6198,31 +6357,53 @@ const HollyHead = (() => {
         const size = Math.min(cw, ch) * (opts.zoom || 1);
         const k = size / META.size;
         const unit = Math.min(cw, ch) / 720;
-        ctx.translate(cw / 2 + dx * unit, ch / 2 + dy * unit + (opts.zoom > 1 ? size * 0.06 : 0));
+        ctx.translate(cw / 2 + dx * unit, ch / 2 + ch * VIEW_DROP + dy * unit);
         ctx.rotate(rot);
-        ctx.scale(breathe, breathe);
+        ctx.scale(breathe * squeeze, breathe);
         const ox = -size / 2, oy = -size / 2;
-        ctx.drawImage(imgs.base, ox, oy, size, size);
-        const mb = META.mouthBox;
-        const mx = ox + mb[0] * k, my = oy + mb[1] * k, mw = (mb[2] - mb[0]) * k, mh = (mb[3] - mb[1]) * k;
-        const prev = imgs.mouth[st.prev], cur = imgs.mouth[st.viseme];
-        if (st.fade < 1 && prev && st.prev !== "rest") ctx.drawImage(prev, mx, my, mw, mh);
-        if (cur && st.viseme !== "rest") {
-            ctx.globalAlpha = st.prev === "rest" || st.fade >= 1 ? st.fade : st.fade;
-            ctx.drawImage(cur, mx, my, mw, mh);
+        ctx.drawImage(imgs["base.jpg"], ox, oy, size, size);
+        const put = (name, box, a) => {
+            if (!name || a < 0.02) return;
+            const im = patch(name);
+            if (!im) return;
+            ctx.globalAlpha = a > 1 ? 1 : a;
+            ctx.drawImage(im, ox + box[0] * k, oy + box[1] * k, (box[2] - box[0]) * k, (box[3] - box[1]) * k);
             ctx.globalAlpha = 1;
-        } else if (st.fade < 1 && prev && st.prev !== "rest") {
-            ctx.globalAlpha = 1 - st.fade;
-            ctx.drawImage(prev, mx, my, mw, mh);
-            ctx.globalAlpha = 1;
+        };
+        const E = st.E;
+        /* brows */
+        put("b-up.webp", META.browBox, E.up);
+        put("b-frown.webp", META.browBox, E.frown);
+        put("b-wry.webp", META.browBox, E.wry);
+        /* eyes: crossfade previous -> current (gaze + lid) */
+        const kf = Math.min(1, (now - st.keySince) / st.keyFade);
+        const ename = (key) => (key === "c-open" ? null : "e-" + key + ".webp");
+        const ec = ename(st.key), ep = ename(st.prevKey);
+        if (kf < 1) {
+            put(ep, META.eyeBox, ec ? 1 : 1 - kf);
+            put(ec, META.eyeBox, ep ? kf : kf);
+        } else {
+            put(ec, META.eyeBox, 1);
         }
-        if (st.eyes !== "open" && imgs.eyes[st.eyes]) {
-            const eb = META.eyeBox;
-            ctx.drawImage(imgs.eyes[st.eyes], ox + eb[0] * k, oy + eb[1] * k, (eb[2] - eb[0]) * k, (eb[3] - eb[1]) * k);
-        }
+        /* mouth families: neutral always, smile / wry layered by weight */
+        const wS = Math.min(1, E.smile), wW = Math.min(1 - wS * 0.5, E.wry);
+        const mouthFam = (fam, A) => {
+            if (A < 0.02) return;
+            const nm = (v) => (fam === "n" && v === "rest" ? null : "m-" + fam + "-" + v + ".webp");
+            const cur = nm(st.viseme), prev = nm(st.prev);
+            if (st.fade < 1 && st.prev !== st.viseme) {
+                put(prev, META.mouthBox, A * (cur ? 1 : 1 - st.fade));
+                put(cur, META.mouthBox, A * st.fade);
+            } else {
+                put(cur, META.mouthBox, A);
+            }
+        };
+        mouthFam("n", 1);
+        mouthFam("s", wS);
+        mouthFam("w", wW);
         ctx.restore();
         if (opts.round) {
-            const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.36, cw / 2, ch / 2, Math.min(cw, ch) / 2);
+            const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.40, cw / 2, ch / 2, Math.min(cw, ch) / 2);
             g.addColorStop(0, "rgba(0,0,0,0)");
             g.addColorStop(1, st.listening ? "rgba(0,140,255,0.55)" : "rgba(0,0,0,0.9)");
             ctx.fillStyle = g;
@@ -6230,14 +6411,119 @@ const HollyHead = (() => {
         }
         return true;
     }
+    function replyInfo(text) {
+        const t = String(text || "").replace(/\s+/g, " ").trim();
+        const sentences = t.split(/(?<=[.!?])\s+/).filter(Boolean);
+        const last = sentences.length ? sentences[sentences.length - 1] : t;
+        return {
+            question: /\?["')\]]*\s*$/.test(last) || /\?/.test(last),
+            greeting: /^\W*(?:hi|hello|hey|hiya|good (?:morning|afternoon|evening)|morning|evening|welcome)\b/i.test(t),
+        };
+    }
     return {
-        init, draw, state: st, VISEMES,
-        get ready() { return ready; },
+        init, draw, state: st, VISEMES, META, viewDrop, cue,
+        get ready() { return baseReady; },
+        get loaded() { return loaded + "/" + total; },
         setPose(p) { st.pose = p || ""; },
         setListening(on) { st.listening = Boolean(on); },
         flashWake(ms = 1500) { st.wakeFlashUntil = performance.now() + ms; },
+        onReply(text) {
+            const i = replyInfo(text);
+            st.pending = i;
+            st.lastReplyQuestion = i.question;
+        },
+        onUser(text) {
+            const t = String(text || "").trim();
+            const i = replyInfo(t);
+            if (/\?\s*$/.test(t)) cue("up", 1400, 0.55);
+            else if (i.greeting) cue("smile", 2200, 0.7);
+        },
+        force(o) { st.forced = o || null; st.nextSaccade = 0; },
     };
 })();
+
+/* ---------------- Fullscreen (Fullscreen API with webkit fallbacks) ---------------- */
+const HollyFS = (() => {
+    const doc = document;
+    const el = doc.documentElement;
+    const reqFn = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+    const exitFn = doc.exitFullscreen || doc.webkitExitFullscreen || doc.webkitCancelFullScreen || doc.mozCancelFullScreen || doc.msExitFullscreen;
+    function element() {
+        return doc.fullscreenElement || doc.webkitFullscreenElement || doc.webkitCurrentFullScreenElement || doc.mozFullScreenElement || doc.msFullscreenElement || null;
+    }
+    function standalone() {
+        try {
+            if (navigator.standalone) return true;
+            return Boolean(window.matchMedia && (window.matchMedia("(display-mode: fullscreen)").matches || window.matchMedia("(display-mode: standalone)").matches));
+        } catch (_) { return false; }
+    }
+    function supported() {
+        const en = doc.fullscreenEnabled !== undefined ? doc.fullscreenEnabled : doc.webkitFullscreenEnabled;
+        return Boolean(reqFn) && en !== false;
+    }
+    function active() { return Boolean(element()) || standalone(); }
+    function hint(msg) {
+        if (typeof setKioskCaption === "function") setKioskCaption(msg);
+        if (typeof setMicStatus === "function") setMicStatus(msg);
+        setTimeout(() => { if (typeof setKioskCaption === "function") setKioskCaption(""); }, 6000);
+    }
+    function enter() {
+        if (element()) return Promise.resolve(true);
+        if (!supported()) {
+            /* iPhone Safari has no element fullscreen: the head view already fills the page,
+               and a home-screen install (manifest + apple-mobile-web-app-capable) goes full screen. */
+            if (!standalone()) hint("Tap Share, then Add to Home Screen, for a full-screen Holly.");
+            window.scrollTo(0, 1);
+            return Promise.resolve(false);
+        }
+        try {
+            const r = reqFn.call(el, { navigationUI: "hide" });
+            if (r && typeof r.then === "function") return r.then(() => true, () => false);
+        } catch (_) {
+            try { reqFn.call(el); } catch (e) { return Promise.resolve(false); }
+        }
+        return Promise.resolve(true);
+    }
+    function exit() {
+        if (!element()) return Promise.resolve(true);
+        try {
+            const r = exitFn.call(doc);
+            if (r && typeof r.then === "function") return r.then(() => true, () => false);
+        } catch (_) {}
+        return Promise.resolve(true);
+    }
+    function toggle() { return element() ? exit() : enter(); }
+    function sync() {
+        const on = active();
+        doc.body.classList.toggle("holly-fs", Boolean(element()));
+        doc.querySelectorAll("[data-fs-toggle]").forEach((b) => {
+            b.setAttribute("aria-pressed", on ? "true" : "false");
+            b.textContent = on ? (b.dataset.fsOff || "Exit full screen") : (b.dataset.fsOn || "Full screen");
+        });
+    }
+    let armed = null;
+    function armFirstTap(root) {
+        disarm();
+        if (!supported() || element() || standalone()) return;
+        const fn = (ev) => {
+            if (ev.target && ev.target.closest && ev.target.closest("button, a, input, textarea")) return;
+            disarm();
+            enter();
+        };
+        armed = { root, fn };
+        root.addEventListener("pointerup", fn, true);
+        root.addEventListener("touchend", fn, true);
+        root.addEventListener("click", fn, true);
+    }
+    function disarm() {
+        if (!armed) return;
+        ["pointerup", "touchend", "click"].forEach((t) => armed.root.removeEventListener(t, armed.fn, true));
+        armed = null;
+    }
+    ["fullscreenchange", "webkitfullscreenchange", "mozfullscreenchange", "MSFullscreenChange"].forEach((n) => doc.addEventListener(n, sync));
+    return { enter, exit, toggle, active, supported, standalone, armFirstTap, disarm, sync, element };
+})();
+window.HollyFS = HollyFS;
 
 const HOLLY_HEAD_MODE_KEY = "holly.avatarMode";
 let hollyAvatarMode = "head";
@@ -6284,7 +6570,7 @@ function drawHollyHeadFrame(now) {
         return true;
     }
     if (hollyAvatar && hollyAvatar.getContext) {
-        HollyHead.draw(hollyAvatar.getContext("2d"), hollyAvatar.width, hollyAvatar.height, now, Object.assign({ round: true, zoom: 1.45 }, opts));
+        HollyHead.draw(hollyAvatar.getContext("2d"), hollyAvatar.width, hollyAvatar.height, now, Object.assign({ round: true, zoom: 1.12 }, opts));
     }
     return true;
 }
@@ -6294,10 +6580,14 @@ function openHollyKiosk() {
     HollyHead.init();
     hollyKiosk.hidden = false;
     document.body.classList.add("holly-kiosk-open");
-    const el = document.documentElement;
-    if (!document.fullscreenElement && el.requestFullscreen) {
-        el.requestFullscreen().catch(() => {});
-    }
+    /* A click on Head is a user gesture, so fullscreen can start straight away; an auto-open
+       (?kiosk=1) or a browser that refused waits for the first tap instead. */
+    HollyFS.enter().then(() => {
+        setTimeout(() => {
+            if (!hollyKiosk.hidden && !HollyFS.element() && !HollyFS.standalone()) HollyFS.armFirstTap(hollyKiosk);
+        }, 350);
+    });
+    HollyFS.sync();
     unlockAudioPlayback().catch(() => {});
 }
 
@@ -6305,7 +6595,8 @@ function closeHollyKiosk() {
     if (!hollyKiosk) return;
     hollyKiosk.hidden = true;
     document.body.classList.remove("holly-kiosk-open");
-    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    HollyFS.disarm();
+    if (HollyFS.element()) HollyFS.exit();
 }
 
 function setKioskCaption(text) {
@@ -6532,10 +6823,22 @@ function submitWakePrompt(transcript) {
     if (hollyKiosk) hollyKiosk.addEventListener("click", () => { unlockAudioPlayback().catch(() => {}); });
     const modeBtn = document.getElementById("head-mode-btn");
     if (modeBtn) modeBtn.addEventListener("click", () => setHollyAvatarMode(hollyAvatarMode === "head" ? "eye" : "head"));
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && hollyKiosk && !hollyKiosk.hidden) closeHollyKiosk(); });
+    document.addEventListener("keydown", (e) => {
+        if (!hollyKiosk || hollyKiosk.hidden) return;
+        if (e.key === "Escape") closeHollyKiosk();
+        else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target && e.target.tagName) || "")) HollyFS.toggle();
+    });
+    document.querySelectorAll("[data-fs-toggle]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); HollyFS.toggle(); }));
+    /* head view: no text selection, no long-press callout, no context menu */
+    [hollyKiosk, hollyAvatarStage].forEach((n) => {
+        if (!n) return;
+        ["contextmenu", "selectstart", "dragstart"].forEach((t) => n.addEventListener(t, (e) => { e.preventDefault(); }));
+    });
+    HollyFS.sync();
     setHollyAvatarMode(hollyAvatarMode);
     const params = new URLSearchParams(location.search);
     if (params.get("kiosk") === "1") openHollyKiosk();
+    else if (params.get("head") === "1") { setHollyAvatarMode("head"); HollyFS.armFirstTap(document.body); }
     let wantWake = false;
     try { wantWake = localStorage.getItem("holly.wake") === "1"; } catch (_) {}
     if (params.get("wake") === "1") wantWake = true;

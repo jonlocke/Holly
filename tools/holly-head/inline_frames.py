@@ -14,12 +14,13 @@ src, frames, out = sys.argv[1:4]
 html = open(src, encoding="utf-8").read()
 marker = "<!-- HOLLY_HEAD_INLINE -->"
 assert html.count(marker) == 1, "marker missing"
+meta = json.load(open(os.path.join(frames, "frames.json")))
 inline = {}
-for name in sorted(os.listdir(frames)):
-    if name.endswith(".jpg") and (name == "base.jpg" or name.startswith(("mouth-", "eyes-"))):
-        with open(os.path.join(frames, name), "rb") as fh:
-            inline[name] = "data:image/jpeg;base64," + base64.b64encode(fh.read()).decode()
-html = html.replace(marker, "<script>window.HOLLY_HEAD_INLINE = " + json.dumps(inline) + ";</script>")
+for name in meta["files"]:
+    mime = "image/jpeg" if name.endswith(".jpg") else "image/webp"
+    with open(os.path.join(frames, name), "rb") as fh:
+        inline[name] = "data:%s;base64," % mime + base64.b64encode(fh.read()).decode()
+html = html.replace(marker, "<script>window.HOLLY_HEAD_INLINE = " + json.dumps(inline) + ";<" + "/script>")
 with open(out, "w", encoding="utf-8") as fh:
     fh.write(html)
 print(out, len(html), "bytes,", len(inline), "frames")

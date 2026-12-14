@@ -4,17 +4,37 @@ Built for holly-test first (14 Dec 2026). Live Holly is unchanged until Jon appr
 
 ## Talking head
 
-- An original photoreal floating head on black (a generated person, not a likeness of any real actor or character). It has a platinum bob with a fringe, blue eyes, red lipstick and a black turtleneck.
-- Source portrait: static/holly-head/base-portrait.jpg (1024 px). Frames: static/holly-head/ (720 px base plus small mouth and eye patches, about 300 KB in total).
-- Frames are built offline by tools/holly-head/build_frames.py (OpenCV mesh warps around hand-placed landmarks). Every warp falls to zero inside its patch box, so patches blend seamlessly onto the base.
-  - 12 mouth shapes: rest, mbp, slight, ah, eh, ee, oh, oo, fv, ss, th, smile.
-  - 4 eye states: open, half, closed (blink), wide (listening / wake).
-- Runtime (templates/index.html, HollyHead): the reply audio already runs through the page's Web Audio AnalyserNode. Each frame, RMS (normalised against a decaying peak) sets how open the mouth is, and 150-900 / 900-2400 / 2400-6000 Hz band energies pick the viseme. A 70 ms hold and a 60 ms crossfade are applied. Random blinks run every 2-6 s, with gentle sway and breathing. Thinking uses a slight tilt and half-lidded eyes; listening uses wide eyes and a blue rim. The mouth closes when the audio ends.
-- Cost: a handful of drawImage calls per frame, capped at 30 fps, with no ML or WebGL at runtime.
+- An original photoreal floating head on black (a generated person, not a likeness of any real actor or character). It has a platinum bob with a fringe, blue eyes, red lipstick and a black turtleneck. No reference photos of any real person are used.
+- Source portrait: static/holly-head/base-portrait.jpg (1024 px). Frames: static/holly-head/ (a 720 px base plus small feathered WebP patches, about 360 KB in total).
+- Frames are built offline by tools/holly-head/build_frames.py (OpenCV warps around hand-placed landmarks). Every patch is identical to the base outside its warp and has a feathered alpha edge, so it blends in without a seam. Nothing above the lip line moves, so the nose and philtrum stay steady.
+  - Mouth: 12 shapes (rest, mbp, slight, ah, eh, ee, oh, oo, fv, ss, th, smile) in 3 families: neutral, smile and wry. Openings are lens-shaped and meet at the lip corners (no stray seam lines), with a small jaw and chin drop on open vowels.
+  - Eyes: 6 gaze directions (centre, left, right, up, up-left, up-right) x lid states (open, low, half, wide) plus closed. The gaze frames move the iris inside the eye opening of the same face.
+  - Brows: raised, frown (concentration) and wry.
+- Contact sheets: static/holly-head/contact-sheet.jpg (expressions and eye states) and contact-sheet-mouths.jpg.
+
+### Runtime (templates/index.html, HollyHead)
+
+- Lip sync: the reply audio already runs through the page's Web Audio AnalyserNode. Each frame, RMS (normalised against a decaying peak) sets how open the mouth is, and 150-900 / 900-2400 / 2400-6000 Hz band energies pick the viseme. A 70 ms hold and a 60 ms crossfade are applied. The mouth closes when the audio ends.
+- Expressions (neutral, gentle smile, raised brows, concentration frown, wry half-smile) are weights that ease towards their targets, so they blend smoothly. Triggers:
+  - Smile at a greeting (the user's or Holly's), and at the end of a reply.
+  - Brows up when the user asks a question ("?"), and when Holly's reply is a question (at its start and when it ends).
+  - Thinking face (frown, lowered lids, glance up and to one side, slight head tilt) while the pose is "thinking", i.e. while the reply is awaited. It settles when she starts speaking.
+  - Small random micro-expressions while she speaks, and an occasional one when idle.
+- Idle: slow eye saccades (camera, left, right, up, back), occasional head tilts and turns, blinks at random intervals (about 15% double blinks), breathing sway. Listening (after "Hey Holly" or while the mic records): looks at the camera, brows slightly up. prefers-reduced-motion switches off the sway and saccades.
+- Framing: the head is drawn about 10% of the viewport height lower than centre, which leaves room for sway and tilts at every edge. The in-page round avatar uses a 1.12 zoom so the whole head is inside the circle.
+- Cost: about a dozen drawImage calls per frame, capped at 30 fps, with no ML or WebGL at runtime.
 - Controls:
-  - **Head** (top bar) or **Actions > Full-screen head** opens the kiosk view, where the head fills a 1280x720 screen.
+  - **Head** (top bar) or **Actions > Full-screen head** opens the kiosk view, where the head fills the screen (1280x720 on the uConsole).
   - **Actions > Face** switches between the head and the old HAL eye. The choice is remembered.
-  - URL **?kiosk=1** opens the kiosk view on load; **?wake=1** turns the wake word on.
+  - URL **?kiosk=1** opens the kiosk view on load; **?wake=1** turns the wake word on; **?head=1** arms full screen on the first tap in the page.
+
+## Full screen
+
+- **Full screen** button in the top bar (also in Actions), and a **Full screen** button in the kiosk view. The F key toggles it in the kiosk view; Esc or the same button leaves it.
+- Uses the Fullscreen API with the webkit- and moz-prefixed fallbacks (iPad and iOS Safari). Opening the kiosk from the Head button goes full screen straight away; when the kiosk is opened by URL (?kiosk=1) or the browser refuses, the first tap in the kiosk enters full screen.
+- iPhone Safari has no element fullscreen: the kiosk already fills the page, and the page suggests Add to Home Screen.
+- Add to Home Screen: Holly serves /manifest.webmanifest (display "fullscreen", black theme) and an icon at /holly-icon.png, and the page has the apple-mobile-web-app-capable, mobile-web-app-capable and black status-bar meta tags, so the installed app opens full screen on iPad and Android/Chromium.
+- The head view disables text selection, the long-press callout, the context menu and tap highlights.
 
 ## Wake word
 
@@ -41,9 +61,11 @@ After that, the head fills the screen and the wake word starts automatically.
 
 ## Deploying to an overlay container
 
-The containers mount single files, so use tools/holly-head/inline_frames.py to produce an index.html with the frames inlined, then write it over the overlay file in place (don't mv). Alternatively, recreate the container with an extra mount for static/holly-head.
+The containers mount single files, so use tools/holly-head/inline_frames.py to produce an index.html with the frames inlined (as data: URIs), then write it over the overlay file in place (don't mv). main.py also needs the /manifest.webmanifest and /holly-icon.png routes. Alternatively, recreate the container with an extra mount for static/holly-head.
 
 ## Tests
 
 - node tools/holly-head/wake_match_test.js
 - node tools/holly-head/headless_check.js https://holly.tail967e3e.ts.net/test/ [wake.wav]: headless Chrome. It plays a Piper WAV through the page's analyser, reports the visemes seen and the mouth state after the audio, measures fps in kiosk mode, and (with a WAV as a fake mic) runs the full wake path through /speech-to-text.
+- node tools/holly-head/headless_behaviour.js https://holly.tail967e3e.ts.net/test/ OUTDIR: checks the frames load, the manifest and meta tags, idle gaze and blink variety, thinking and speaking expressions, fullscreen (tap, toggle, Esc), head margins at several viewport sizes, and writes kiosk screenshots.
+- python3 tools/holly-head/contact_sheet.py static/holly-head OUTDIR: regenerates the expression and mouth contact sheets from the shipped patches.
