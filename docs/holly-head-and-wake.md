@@ -43,6 +43,13 @@ Built for holly-test first (14 Dec 2026). Live Holly is unchanged until Jon appr
 - The dark taper at the lip corners of open shapes is slightly shorter.
 - Motion is organic: drift, sway and breathing come from layered sines at unrelated frequencies with slowly wandering amplitude; head pose moves on damped springs (slight overshoot and settle) instead of tweens; glance and tilt timing and amplitude are randomised; the eyes move first and the head follows 140-380 ms later with a smaller move; speech adds small nods and bobs on loudness onsets; about 30% of gaze shifts are followed by a blink. Draw cost stays well under 1 ms per frame.
 
+## v3b changes (14 Dec 2026)
+
+- **Onset smile:** at the start of each reply (or after a pause of more than 2 s) a subtle smile ramps in over about 200 ms, holds through the first word (400-700 ms, or until the first amplitude dip) and eases back over about 400 ms to the friendly speaking blend. It raises the smile-family weight from about 0.68 to about 0.83, with eye warmth, no teeth, and the lip-sync shapes ride on top of it. Coming out of the thinking expression it starts about 140 ms later so the frown releases first. Later sentence chunks of the same reply do not retrigger it.
+- **Eyes on camera while speaking:** from speech onset until about 500 ms after the audio ends, the gaze stays centred on camera (a glance or thinking look-away returns to camera in 120-180 ms), with only ~1 px micro-saccades and normal blinks. The eye patches are counter-moved against head sway, nods and turns so the eyes stay locked on the viewer. Idle glancing resumes afterwards.
+- **Greeting after a bare "Hey Holly":** Holly says one of 8 short greetings (no repeat of the last one) through the page's existing TTS endpoint, then the listening tone plays and she listens for the question. If the question is in the same clip, no greeting is spoken. Greeting clips are prefetched and cached once per session (on first wake, or on load with ?wake=1). The wake detector stays paused while she speaks.
+- **Thinking fillers:** once a question is captured (wake flow or normal mic), if no reply audio has started within about 700 ms, Holly says one short filler from a list of 8 (no repeat of the last), cached per session. At most one per question. Reply audio that arrives while a filler plays is queued right after it. She looks at camera during the filler and goes into the thinking look afterwards. Actions > "Thinking fillers on/off" toggles it (stored in localStorage, default on).
+
 ## Wake word
 
 - Opt-in: the **Hey Holly** button in the top bar, or **Actions > Hey Holly on/off**. When the mic is on, a red pulsing dot shows; in the kiosk view the label turns red.

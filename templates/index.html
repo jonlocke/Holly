@@ -119,6 +119,7 @@ body.holly-kiosk-open { overflow: hidden; }
                             <button type="button" class="actions-item" role="menuitem" data-action-for="wake-btn">Hey Holly on/off</button>
                             <button type="button" class="actions-item" role="menuitem" data-action-for="head-kiosk-btn">Full-screen head</button>
                             <button type="button" class="actions-item" role="menuitem" data-action-for="fs-btn">Full screen on/off</button>
+                            <button type="button" class="actions-item" role="menuitem" id="filler-toggle-btn">Thinking fillers: on</button>
                             <button type="button" class="actions-item" role="menuitem" id="head-mode-btn">Face: Holly head</button>
                             <button type="button" class="actions-item" role="menuitem" id="closed-trades-settings-btn" aria-haspopup="true" aria-expanded="false">Settings</button>
                             <div id="closed-trades-settings" class="closed-trades-settings" hidden>
@@ -3487,7 +3488,8 @@ function playCachedAudio(chunks) {
         return;
     }
 
-    stopSpeechPlayback();
+    if (!(window.HollyFiller && HollyFiller.active)) stopSpeechPlayback();
+    else HollyFiller.replyJoined();
     queueAudioChunksForPlayback(chunks, activeSpeechPlaybackToken, { mode: needsIOSAudioUnlock() ? "web_audio" : "element" });
 }
 
@@ -4384,7 +4386,11 @@ async function cacheStreamedTTS(text, speakerButton, shouldAutoplay, useProcessi
         }
         let playbackToken = activeSpeechPlaybackToken;
         if (shouldAutoplay) {
-            if (useProcessingPrelude && pendingProcessingPlaybackToken === activeSpeechPlaybackToken) {
+            if (window.HollyFiller && HollyFiller.active) {
+                /* a thinking filler is playing: keep it and queue the reply right after it */
+                playbackToken = activeSpeechPlaybackToken;
+                HollyFiller.replyJoined();
+            } else if (useProcessingPrelude && pendingProcessingPlaybackToken === activeSpeechPlaybackToken) {
                 playbackToken = pendingProcessingPlaybackToken;
             } else {
                 stopSpeechPlayback();
@@ -4438,7 +4444,11 @@ async function cacheStreamedTTS(text, speakerButton, shouldAutoplay, useProcessi
 
     let playbackToken = activeSpeechPlaybackToken;
     if (shouldAutoplay) {
-        if (useProcessingPrelude && pendingProcessingPlaybackToken === activeSpeechPlaybackToken) {
+        if (window.HollyFiller && HollyFiller.active) {
+            /* a thinking filler is playing: keep it and queue the reply right after it */
+            playbackToken = activeSpeechPlaybackToken;
+            HollyFiller.replyJoined();
+        } else if (useProcessingPrelude && pendingProcessingPlaybackToken === activeSpeechPlaybackToken) {
             playbackToken = pendingProcessingPlaybackToken;
         } else {
             stopSpeechPlayback();
@@ -4856,6 +4866,7 @@ async function submitRecordedSpeech(speechBlob, { filename = "speech.wav", autoS
 
         setMicStatus(`Captured: “${transcript}”`);
         if (autoSubmit) {
+            try { HollyFiller.arm(); } catch (_) {}
             appendMessage(transcript, "user");
 
             if (!questionHistory.length || questionHistory[questionHistory.length - 1] !== transcript) {
@@ -6114,7 +6125,8 @@ const HollyHead = (() => {
     const VISEMES = ["rest", "mbp", "slight", "ah", "eh", "ee", "oh", "oo", "fv", "ss", "th", "smile"];
     const VIEW_DROP = 0.10;
     const REST_SMILE = 0.5;     /* soft resting smile: blend of the neutral and smile mouth families */
-    const SPEAK_SMILE = 0.68;    /* speaking shifts further toward the smile family */               /* head sits ~10% of the viewport height lower */
+    const SPEAK_SMILE = 0.68;
+    const ONSET_SMILE = 0.5;      /* extra smile at the first word: speaking blend ~0.68 -> ~0.84 */    /* speaking shifts further toward the smile family */               /* head sits ~10% of the viewport height lower */
     const imgs = {};
     let loaded = 0;
     let total = 0;
@@ -6129,7 +6141,7 @@ const HollyHead = (() => {
         head: { rot: 0, tx: 0, ty: 0, yaw: 0 }, idleHead: { rot: 0, tx: 0 }, nextHead: 0, nextMicro: 0, nextIdleMicro: 0,
         sp: { rot: { x: 0, v: 0 }, tx: { x: 0, v: 0 }, ty: { x: 0, v: 0 }, yaw: { x: 0, v: 0 } }, nod: { x: 0, v: 0 }, bob: { x: 0, v: 0 },
         drift: { x: 0, y: 0, r: 0, b: 0 }, headGaze: "c", gazeChangedAt: -1e9, followDelay: 200, followAmt: 0.6, lvAvg: 0, lastOnset: 0, speakW: 0,
-        wasSpeaking: false, pending: null, lastReplyQuestion: false, lastT: 0, forced: null, eyes: "open",
+        wasSpeaking: false, pending: null, speakEndAt: -1e9, onset: null, onsetSmile: 0, lastThinkAt: -1e9, onsetFromThink: false, focus: false, returnToCamera: false, eyeOffX: 0, eyeOffY: 0, microX: 0, microY: 0, nextMicroSaccade: 0, lastReplyQuestion: false, lastT: 0, forced: null, eyes: "open",
     };
     let freq = null;
     let tbuf = null;
@@ -6222,6 +6234,7 @@ const HollyHead = (() => {
         return list[0][0];
     }
     function onSpeakStart(now) {
+        if (window.HollyFiller && HollyFiller.speaking) { st.nextMicro = now + rnd(900, 1800); return; }
         const p = st.pending;
         st.pending = null;
         if (p && p.greeting) cue("smile", 2300, 0.75);
@@ -6231,6 +6244,7 @@ const HollyHead = (() => {
         st.gaze = "c";
     }
     function onSpeakEnd(now) {
+        if (window.HollyFiller && HollyFiller.speaking) { st.nextSaccade = now + rnd(700, 1400); return; }
         if (st.lastReplyQuestion) cue("up", 2200, 0.6); else cue("smile", 2600, 0.7);
         st.nextSaccade = now + rnd(700, 1400);
     }
@@ -6242,10 +6256,43 @@ const HollyHead = (() => {
         const thinking = !speaking && st.pose === "thinking";
         const listening = !speaking && !thinking && (st.listening || now < st.wakeFlashUntil);
         const mood = speaking ? "speak" : thinking ? "think" : listening ? "listen" : "idle";
-        if (speaking && !st.wasSpeaking) onSpeakStart(now);
-        if (!speaking && st.wasSpeaking) onSpeakEnd(now);
+        if (speaking && !st.wasSpeaking) {
+            onSpeakStart(now);
+            /* onset smile: only at the start of a reply, or after a pause of more than 2 s */
+            if (now - st.speakEndAt > 2000) {
+                st.onsetFromThink = now - st.lastThinkAt < 1500 || st.E.frown > 0.2;
+                st.onset = { t0: now, delay: st.onsetFromThink ? 140 : 0, peak: 0, dipped: false, releaseAt: -1 };
+            }
+        }
+        if (!speaking && st.wasSpeaking) {
+            onSpeakEnd(now); st.onset = null;
+            /* after a filler the next speech is the reply: let its onset smile fire */
+            st.speakEndAt = (window.HollyFiller && HollyFiller.speaking) ? -1e9 : now;
+        }
         st.wasSpeaking = speaking;
         st.speakW += ((speaking ? 1 : 0) - st.speakW) * (1 - Math.exp(-dt / 0.25));
+        if (thinking) st.lastThinkAt = now;
+        /* onset smile envelope: ramp in ~200 ms, hold through the first word (400-700 ms or until the first amplitude dip), ease back over ~400 ms */
+        let onsetTarget = 0;
+        const o = st.onset;
+        if (o && speaking) {
+            const t = now - o.t0 - o.delay;
+            const lv = st.norm || 0;
+            if (t >= 0) {
+                o.peak = Math.max(o.peak * 0.995, lv);
+                if (o.releaseAt < 0) {
+                    if (t >= 400 && o.peak > 0.35 && lv < o.peak * 0.45) o.dipped = true;
+                    if (t >= 700 || o.dipped) o.releaseAt = now;
+                    else onsetTarget = ease(t / 200);
+                }
+                if (o.releaseAt >= 0) {
+                    const u = (now - o.releaseAt) / 400;
+                    if (u >= 1) st.onset = null; else onsetTarget = 1 - ease(u);
+                }
+            }
+        }
+        st.onsetSmile += (onsetTarget - st.onsetSmile) * (1 - Math.exp(-dt / 0.045));
+        if (!speaking && st.onsetSmile < 0.002) st.onsetSmile = 0;
         if (mood !== st.mood) {
             st.mood = mood;
             st.nextSaccade = now + rnd(100, 500);
@@ -6279,8 +6326,13 @@ const HollyHead = (() => {
         });
         /* ---- gaze: randomised timing, eyes lead, head follows later ---- */
         let gazeChanged = false;
+        /* while speaking (until ~500 ms after the audio ends) the eyes stay on camera */
+        const focus = speaking || (now - st.speakEndAt < 500);
+        st.focus = focus && !(F && F.gaze);
         if (F && F.gaze) {
             st.gaze = F.gaze;
+        } else if (st.focus) {
+            if (st.gaze !== "c") { st.gaze = "c"; st.returnToCamera = true; }
         } else if (mood === "listen") {
             st.gaze = "c";
         } else if (reduced) {
@@ -6334,6 +6386,7 @@ const HollyHead = (() => {
         if (key !== st.key) {
             st.prevKey = st.key; st.key = key; st.keySince = now;
             st.keyFade = (lid === "half" || lid === "closed" || st.prevKey === "closed" || /-half$/.test(st.prevKey)) ? 24 : 90;
+            if (st.returnToCamera && st.gaze === "c") { st.keyFade = rnd(120, 180); st.returnToCamera = false; }
         }
         /* ---- head: gaze follow (delayed, smaller), idle posture shifts, speech nods ---- */
         const hg = (now - st.gazeChangedAt >= st.followDelay) ? st.gaze : st.headGaze;
@@ -6384,6 +6437,7 @@ const HollyHead = (() => {
         const br = 0.5 + 0.5 * Math.sin(s * 1.42 + 0.3 * Math.sin(s * 0.19));
         st.drift.b = (br * br * (3 - 2 * br) - 0.5) * 0.008 + Math.sin(s * 0.41 + 1.7) * 0.0012;
     }
+    function ease(u) { u = Math.min(1, Math.max(0, u)); return u * u * (3 - 2 * u); }
     function spring(o, target, dt, w, z) {
         /* damped spring; z < 1 gives a slight overshoot and settle */
         const n = Math.max(1, Math.ceil(dt / 0.012));
@@ -6434,14 +6488,32 @@ const HollyHead = (() => {
         ctx.scale(breathe * squeeze, breathe);
         const ox = -size / 2, oy = -size / 2;
         ctx.drawImage(imgs["base.jpg"], ox, oy, size, size);
-        const put = (name, box, a) => {
-            if (!name || a < 0.02) return;
+        const putAt = (name, box, al, ddx, ddy) => {
+            if (!name || al < 0.02) return;
             const im = patch(name);
             if (!im) return;
-            ctx.globalAlpha = a > 1 ? 1 : a;
-            ctx.drawImage(im, ox + box[0] * k, oy + box[1] * k, (box[2] - box[0]) * k, (box[3] - box[1]) * k);
+            ctx.globalAlpha = al > 1 ? 1 : al;
+            ctx.drawImage(im, ox + box[0] * k + ddx, oy + box[1] * k + ddy, (box[2] - box[0]) * k, (box[3] - box[1]) * k);
             ctx.globalAlpha = 1;
         };
+        const put = (name, box, al) => putAt(name, box, al, 0, 0);
+        /* speaking: counter-move the eyes against head sway, nods and turns so they stay locked on the viewer, plus ~1 px micro-saccades */
+        if (st.focus && !reduced) {
+            const cx0 = -dx - rot * 220;
+            const cy0 = -dy;
+            if (now >= st.nextMicroSaccade) {
+                st.microX = rnd(-1.1, 1.1); st.microY = rnd(-0.7, 0.7);
+                st.nextMicroSaccade = now + rnd(350, 1400);
+            }
+            st.eyeOffX += ((cx0 + st.microX) - st.eyeOffX) * 0.5;
+            st.eyeOffY += ((cy0 + st.microY) - st.eyeOffY) * 0.5;
+            st.eyeOffX = Math.max(-7, Math.min(7, st.eyeOffX));
+            st.eyeOffY = Math.max(-7, Math.min(7, st.eyeOffY));
+        } else {
+            st.eyeOffX += (0 - st.eyeOffX) * 0.15;
+            st.eyeOffY += (0 - st.eyeOffY) * 0.15;
+        }
+        const putEye = (name, box, al) => putAt(name, box, al, st.eyeOffX, st.eyeOffY);
         const E = st.E;
         /* brows */
         put("b-up.webp", META.browBox, E.up);
@@ -6452,16 +6524,18 @@ const HollyHead = (() => {
         const ename = (key) => (key === "c-open" ? null : "e-" + key + ".webp");
         const ec = ename(st.key), ep = ename(st.prevKey);
         if (kf < 1) {
-            put(ep, META.eyeBox, ec ? 1 : 1 - kf);
-            put(ec, META.eyeBox, ep ? kf : kf);
+            putEye(ep, META.eyeBox, ec ? 1 : 1 - kf);
+            putEye(ec, META.eyeBox, ep ? kf : kf);
         } else {
-            put(ec, META.eyeBox, 1);
+            putEye(ec, META.eyeBox, 1);
         }
         /* mouth families: neutral always, smile / wry layered by weight */
         /* soft resting smile by default; speaking shifts further toward the smile family; thinking keeps the plain neutral mouth */
         const neutral = Math.min(1, E.frown / 0.6) * (1 - st.speakW);
         const base = REST_SMILE + (SPEAK_SMILE - REST_SMILE) * st.speakW;
-        const wS = Math.min(1, base + (1 - base) * Math.min(1, E.smile)) * (1 - neutral) * (1 - 0.5 * Math.min(1, E.wry));
+        /* the onset smile rides on top of the speaking blend; the viseme patches of the smile family carry the lip sync */
+        const smiled = Math.min(1, base + (1 - base) * Math.min(1, E.smile));
+        const wS = Math.min(1, smiled + (1 - smiled) * ONSET_SMILE * st.onsetSmile) * (1 - neutral) * (1 - 0.5 * Math.min(1, E.wry));
         const wW = Math.min(1 - wS * 0.5, E.wry) * (1 - neutral);
         st.smileW = wS;
         const mouthFam = (fam, A) => {
@@ -6476,7 +6550,7 @@ const HollyHead = (() => {
             }
         };
         const warm = Math.min(1, Math.max(0, (wS - 0.2) / 0.8)) * 0.9 * (st.lid === "open" || st.lid === "wide" || st.lid === "low" ? 1 : 0);
-        if (warm > 0.03) put("e-" + st.gaze + "-warm.webp", META.eyeBox, warm);
+        if (warm > 0.03) putEye("e-" + st.gaze + "-warm.webp", META.eyeBox, warm);
         mouthFam("n", 1 - wS);
         mouthFam("s", wS);
         mouthFam("w", wW);
@@ -6847,13 +6921,18 @@ const HollyWake = (() => {
             const m = matchWake(text);
             if (!m) return;                          /* never act unless the wake phrase matched a cleaned transcript */
             state.detections += 1;
-            beep();
             HollyHead.flashWake(1800);
-            setMicStatus("Hey Holly heard.");
             setKioskCaption("");
-            if (m.rest.split(/\s+/).filter(Boolean).length >= 2) {
+            if (realWordCount(m.rest) >= 1 && m.rest.split(/\s+/).filter(Boolean).length >= 2) {
+                beep();
+                setMicStatus("Hey Holly heard.");
                 submitWakePrompt(m.rest);
             } else {
+                /* bare wake phrase: greet out loud, then the listening tone, then listen for the question */
+                setMicStatus("Hey Holly heard.");
+                HollyGreet.warm();
+                await HollyGreet.speak();
+                beep();
                 setMicStatus("Listening\u2026 ask your question.");
                 HollyHead.setListening(true);
                 wakeFollowUp = { matched: true, tries: 0 };
@@ -6911,9 +6990,143 @@ const HollyWake = (() => {
 window.HollyHead = HollyHead;
 window.HollyWake = HollyWake;
 
+
+/* ---- Greeting after a bare "Hey Holly": spoken through the page's own TTS path, cached per session ---- */
+const HollyGreet = (() => {
+    const GREETINGS = ["Hi!", "Hello, how can I help?", "Hiya, what can I do for you?", "Hello there, how are you?",
+        "Yes? I'm listening.", "Hi, what's up?", "Hey there! What can I do for you?", "Hello! How's it going?"];
+    const cache = new Map();
+    let last = -1;
+    let warming = null;
+    function fetchOne(text) {
+        if (cache.has(text)) return cache.get(text);
+        const p = fetchTTSChunks(text).then((c) => (c && c.length ? c : null)).catch(() => null);
+        cache.set(text, p);
+        return p;
+    }
+    function warm() {
+        if (!warming) warming = Promise.all(GREETINGS.map(fetchOne));
+        return warming;
+    }
+    function pickIndex() {
+        let i = Math.floor(Math.random() * GREETINGS.length);
+        if (i === last) i = (i + 1 + Math.floor(Math.random() * (GREETINGS.length - 1))) % GREETINGS.length;
+        last = i;
+        return i;
+    }
+    async function speak() {
+        const text = GREETINGS[pickIndex()];
+        HollyGreet.lastSpoken = text;
+        let chunks = null;
+        try {
+            chunks = await Promise.race([fetchOne(text), new Promise((r) => setTimeout(() => r(null), 6000))]);
+        } catch (_) {}
+        if (!chunks || !chunks.length) return false;
+        const token = activeSpeechPlaybackToken;
+        queueAudioChunksForPlayback(chunks, token);
+        const t0 = performance.now();
+        let started = false;
+        /* wait until it has played and finished (the wake detector stays paused while hollyHalSpeaking) */
+        while (performance.now() - t0 < 12000) {
+            await new Promise((r) => setTimeout(r, 60));
+            if (hollyHalSpeaking) started = true;
+            if (started && !hollyHalSpeaking && activeSpeechQueue.length === 0) break;
+            if (!started && performance.now() - t0 > 4000) break;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+        return started;
+    }
+    return { warm, speak, GREETINGS, cache, get lastSpoken() { return this._l; }, set lastSpoken(v) { this._l = v; } };
+})();
+window.HollyGreet = HollyGreet;
+
+
+/* ---- Thinking fillers: one short spoken "hmm, let me think" while STT/LLM work ---- */
+const HollyFiller = (() => {
+    const FILLERS = ["Okay\u2026", "Hmm, let me think.", "Right, one moment.", "Let me see\u2026", "Mm-hm, just a sec.",
+        "Ooh, good question.", "Okay, let me check.", "Hmm, okay\u2026"];
+    const KEY = "holly.fillers";
+    const cache = new Map();
+    let last = -1;
+    let warming = null;
+    const f = { active: false, speaking: false, timer: null, seq: 0, joined: false, played: 0, lastSpoken: "" };
+    function enabled() {
+        try { return localStorage.getItem(KEY) !== "0"; } catch (_) { return true; }
+    }
+    function setEnabled(on) {
+        try { localStorage.setItem(KEY, on ? "1" : "0"); } catch (_) {}
+        ui();
+    }
+    function ui() {
+        const b = document.getElementById("filler-toggle-btn");
+        if (b) b.textContent = enabled() ? "Thinking fillers: on" : "Thinking fillers: off";
+    }
+    function fetchOne(text) {
+        if (cache.has(text)) return cache.get(text);
+        const p = fetchTTSChunks(text).then((c) => (c && c.length ? c : null)).catch(() => null);
+        cache.set(text, p);
+        return p;
+    }
+    function warm() {
+        if (!warming) warming = Promise.all(FILLERS.map(fetchOne));
+        return warming;
+    }
+    function pick() {
+        let i = Math.floor(Math.random() * FILLERS.length);
+        if (i === last) i = (i + 1 + Math.floor(Math.random() * (FILLERS.length - 1))) % FILLERS.length;
+        last = i;
+        return FILLERS[i];
+    }
+    function busyWithSpeech() {
+        return hollyHalSpeaking || activeSpeechQueue.length > 0;
+    }
+    function arm() {
+        if (!enabled()) return;
+        const seq = ++f.seq;
+        clearTimeout(f.timer);
+        warm();
+        f.timer = setTimeout(() => { if (seq === f.seq) play(seq); }, 700);
+    }
+    async function play(seq) {
+        if (!enabled() || busyWithSpeech() || f.active) return;
+        const text = pick();
+        let chunks = null;
+        try { chunks = await Promise.race([fetchOne(text), new Promise((r) => setTimeout(() => r(null), 500))]); } catch (_) {}
+        if (seq !== f.seq || !chunks || !chunks.length || busyWithSpeech() || f.active) return;
+        f.active = true;
+        f.speaking = true;
+        f.joined = false;
+        f.played += 1;
+        f.lastSpoken = text;
+        const token = activeSpeechPlaybackToken;
+        queueAudioChunksForPlayback(chunks, token);
+        const t0 = performance.now();
+        let started = false;
+        while (performance.now() - t0 < 10000 && token === activeSpeechPlaybackToken) {
+            await new Promise((r) => setTimeout(r, 50));
+            if (hollyHalSpeaking) started = true;
+            if (started && !hollyHalSpeaking && activeSpeechQueue.length === 0) break;
+            if (started && f.joined && activeSpeechQueue.length > 0) break;
+            if (!started && performance.now() - t0 > 3000) break;
+        }
+        f.speaking = false;
+        f.active = false;
+    }
+    function replyJoined() { f.joined = true; f.seq += 1; clearTimeout(f.timer); }
+    function cancel() { f.seq += 1; clearTimeout(f.timer); }
+    return {
+        arm, warm, cancel, replyJoined, enabled, setEnabled, ui, FILLERS, state: f,
+        get active() { return f.active; },
+        get speaking() { return f.speaking; },
+        toggle() { setEnabled(!enabled()); },
+    };
+})();
+window.HollyFiller = HollyFiller;
+
 function submitWakePrompt(transcript) {
     const text = cleanTranscript(transcript);
     if (realWordCount(text) < 2) return;
+    try { HollyFiller.arm(); } catch (_) {}
     HollyHead.setListening(false);
     appendMessage(text, "user");
     if (!questionHistory.length || questionHistory[questionHistory.length - 1] !== text) {
@@ -6956,12 +7169,17 @@ function submitWakePrompt(transcript) {
     });
     HollyFS.sync();
     setHollyAvatarMode(hollyAvatarMode);
+    const fillerBtn = document.getElementById("filler-toggle-btn");
+    if (fillerBtn) fillerBtn.addEventListener("click", () => HollyFiller.toggle());
+    HollyFiller.ui();
+    if (new URLSearchParams(location.search).get("wake") === "1") setTimeout(() => { try { HollyFiller.warm(); } catch (_) {} }, 1800);
     const params = new URLSearchParams(location.search);
     if (params.get("kiosk") === "1") openHollyKiosk();
     else if (params.get("head") === "1") { setHollyAvatarMode("head"); HollyFS.armFirstTap(document.body); }
     let wantWake = false;
     try { wantWake = localStorage.getItem("holly.wake") === "1"; } catch (_) {}
     if (params.get("wake") === "1") wantWake = true;
+    if (params.get("wake") === "1") setTimeout(() => { try { HollyGreet.warm(); } catch (_) {} }, 1500);
     if (wantWake) {
         /* Chromium in kiosk mode with mic permission granted starts straight away;
            other browsers need one tap first. */
