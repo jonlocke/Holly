@@ -55,6 +55,57 @@ TOOL_SELECTION_PROMPT_PATH = PROMPTS_DIR / "tool_selection_prompt.txt"
 TOOL_RESULT_PROMPT_PATH = PROMPTS_DIR / "tool_result_prompt.txt"
 
 
+# Holly persona (Jon, 14 Dec 2026): warmer Holly who knows a little about Jon and
+# does not volunteer "just an AI" disclaimers. Placed in front of the user turn
+# (a leading system message was ignored by the backend model in testing).
+# Looked up in order: HOLLY_PERSONA_PATH, prompts/holly_persona.txt beside main.py
+# (in the image once rebuilt), then holly_persona.txt in the /data volume.
+def _holly_persona_candidates() -> list[Path]:
+    paths: list[Path] = []
+    env_path = os.environ.get("HOLLY_PERSONA_PATH", "").strip()
+    if env_path:
+        paths.append(Path(env_path))
+    paths.append(PROMPTS_DIR / "holly_persona.txt")
+    paths.append(Path(HOLLY_PERSONA_PATH_DATA))
+    return paths
+
+
+HOLLY_PERSONA_PATH_DATA = "/data/holly_persona.txt"
+_HOLLY_PERSONA_CACHE: dict[str, Any] = {"key": None, "text": ""}
+
+
+def _holly_persona_text() -> str:
+    """Return the persona text from the first readable candidate, re-reading on change."""
+    for path in _holly_persona_candidates():
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        key = (str(path), mtime)
+        if _HOLLY_PERSONA_CACHE["key"] != key:
+            try:
+                _HOLLY_PERSONA_CACHE["text"] = path.read_text(encoding="utf-8").strip()
+                _HOLLY_PERSONA_CACHE["key"] = key
+            except OSError:
+                continue
+        return str(_HOLLY_PERSONA_CACHE["text"] or "")
+    return ""
+
+
+def _holly_chat_messages(prompt: str, persona: bool = True) -> list[dict[str, str]]:
+    messages: list[dict[str, str]] = []
+    if persona:
+        text = _holly_persona_text()
+        if text:
+            prompt = (
+                text
+                + "\n\nNow reply in character as Holly to this message from the user:\n"
+                + prompt
+            )
+    messages.append({"role": "user", "content": prompt})
+    return messages
+
+
 def _strip_wrapping_quotes(value: str) -> str:
     cleaned = (value or "").strip()
     quote_pairs = {('"', '"'), ("'", "'")}
@@ -736,7 +787,7 @@ def _coerce_stream_text(value: Any) -> str:
     return ""
 
 
-def _stream_chat_events(prompt: str, session_id: str | None = None):
+def _stream_chat_events(prompt: str, session_id: str | None = None, persona: bool = True):
     if OLLAMA_BEARER_TOKEN:
         endpoint = _validate_outbound_http_url(_openai_chat_completions_url())
         logger.info("Chat request -> POST %s (bearer auth)", endpoint)
@@ -745,7 +796,7 @@ def _stream_chat_events(prompt: str, session_id: str | None = None):
             {
                 "model": OPENCLAW_AGENT_MODEL,
                 "stream": True,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": _holly_chat_messages(prompt, persona),
             }
         ).encode("utf-8")
 
@@ -819,7 +870,7 @@ def _stream_chat_events(prompt: str, session_id: str | None = None):
     )
     stream = client.chat(
         model=OLLAMA_MODEL,
-        messages=[{"role": "user", "content": prompt}],
+        messages=_holly_chat_messages(prompt, persona),
         stream=True,
     )
     for chunk in stream:
@@ -838,8 +889,8 @@ def _stream_chat_events(prompt: str, session_id: str | None = None):
                 yield {"type": "token", "content": content}
 
 
-def _stream_chat_tokens(prompt: str, session_id: str | None = None):
-    for event in _stream_chat_events(prompt, session_id=session_id):
+def _stream_chat_tokens(prompt: str, session_id: str | None = None, persona: bool = True):
+    for event in _stream_chat_events(prompt, session_id=session_id, persona=persona):
         if event.get("type") == "token":
             yield str(event.get("content") or "")
 
@@ -2957,6 +3008,7 @@ def stream():
                     _stream_chat_tokens(
                         _tool_selection_prompt(tool_specs, final_prompt),
                         session_id=session_id,
+                        persona=False,
                     )
                 )
                 first_pass_text = "".join(first_pass_chunks).strip()
