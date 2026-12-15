@@ -20,11 +20,11 @@ This is a living document. Keep it up to date as the work progresses.
 
 | Area | IDs | Requirements |
 |---|---|---|
-| 1. Avatar and face | HAI-AV-01 … HAI-AV-16 | 16 |
+| 1. Avatar and face | HAI-AV-01 … HAI-AV-17 | 17 |
 | 2. Voice and conversation timing | HAI-VO-01 … HAI-VO-14 | 14 |
 | 3. Persona | HAI-PE-01 … HAI-PE-04 | 4 |
 | 4. Process | HAI-PR-01 … HAI-PR-02 | 2 |
-| **Total** | | **36** |
+| **Total** | | **37** |
 
 ---
 
@@ -111,6 +111,16 @@ This is a living document. Keep it up to date as the work progresses.
 - *Rationale:* Jon, 16:44 GMT: "A little more, also turn to the left and right 3-5 degrees." Jon, 16:45 GMT: "Her head stays very still when she's talking." The earlier speech nods were hooked to the audio analyser but very small (measured nod range about 0.3°, bob range about 0.4 px over a 9 s speech clip).
 - *Acceptance:* idle/thinking show occasional held turns of 3–5°; during speech the nod range is about 2–3°, bob range about 3–6 px, tilt range about 2–3°, and emphasis turns stay within about 3° and return to centre in pauses; eyes stay on camera.
 - *Added:* 14 Dec 2026. *Status:* Implemented on holly-test (v3h, PR #31).
+
+**HAI-AV-17: Lifelike realism (photoreal portrait and natural micro-motion).** The avatar MUST look lifelike, not like a stylised CG or doll face. The portrait SHOULD read as a real photograph of an original (non-existent) person: natural facial proportions with normal-sized eyes, real skin texture (pores, faint freckles, subtle colour variation, no airbrushing), slight natural asymmetry, individual hair strands and flyaways (natural-looking dye with darker roots), a realistic catchlight in the eyes, soft cinematic key light and a natural depth of field. The face MUST still be an original (HAI-AV-01). Overlays for the mouth, eyes and brows MUST blend into the realistic skin with no visible patch edges or colour mismatch; the practical way is to keep the photographed pixels exactly wherever an overlay does not move them (overlay = original + (warped − identity)). Motion MUST feel natural, not mechanical:
+- blinks at random intervals of 2–6 s, with an occasional double blink and slightly varied blink speed;
+- eye saccades as quick jumps with small fixation microsaccades and a faint tremor, not smooth glides;
+- breathing that visibly moves the chest and shoulders (for a head-and-torso avatar);
+- a tiny continuous idle head sway of under 1°;
+- mouth shapes that ease between visemes over about 100 ms instead of snapping.
+- *Rationale:* Jon, 14 Dec 2026 20:22 GMT, on the Tess avatar: "Tess needs to look more lifelike." The first portrait read as a stylised CG or doll face, with oversized eyes, plastic airbrushed skin, painterly hair and a flat studio glow.
+- *Acceptance:* a 100% close-up of the face shows pores, freckles and hair strands, with no patch edges in any viseme, gaze or lid state; blink intervals fall between 2 and 6 s; idle sway stays below 1°; the owner judges the avatar lifelike. Recheck the lips (HAI-AV-03) and eye whites (HAI-AV-10) after any portrait change.
+- *Added:* 14 Dec 2026. *Status:* Implemented in the Tess avatar (jonlocke/tess-stage, `docs/tess-avatar-requirements.md` TAV-07), pending the owner's check. *Requested* for Holly, whose head is still the stylised portrait.
 
 > **Reference implementation (Holly):** `templates/index.html` (`HollyHead`), frames in `static/holly-head/`, built by `tools/holly-head/build_frames.py`. Details are in `docs/holly-head-and-wake.md` (sections "Talking head", "Full screen", and "v2" to "v3d changes"). Lip sync uses the page's existing AnalyserNode: RMS sets mouth opening and three frequency bands pick the viseme, with a 70 ms hold and 60 ms crossfade (HAI-AV-02). Framing draws the head about 10% of the viewport height lower than centre (HAI-AV-11). The dashboard view uses an alpha WebP base with un-premultiplied hair edges (HAI-AV-12). Checks: `tools/holly-head/headless_check.js`, `headless_behaviour.js`, `cursor_check.js`, `gaze_check.js`, `onset_strip_check.js` and `contact_sheet.py`. These files are in this repository on `v1.2.0`, where PR #29 was merged.
 
@@ -248,3 +258,4 @@ This is a living document. Keep it up to date as the work progresses.
 | 14 Dec 2026 | Added HAI-AV-15 (posture by state: lean in while thinking or idle, lift and address the viewer while speaking), from Jon's 16:36 GMT request. Implemented on holly-test in v3g, PR #31. | Star |
 | 14 Dec 2026 | Updated HAI-AV-15 (stronger lean-in and lift, v3h) and added HAI-AV-16 (slow 3–5° head turns; lively speech-driven head motion while speaking), from Jon's 16:44 and 16:45 GMT feedback. Implemented on holly-test in v3h, PR #31. | Star |
 | 14 Dec 2026 | Added HAI-VO-14 (correct pronunciation of household names, starting with Ava = AY-va, via a spoken-text pronunciation dictionary), from Jon's request that Holly say Ava as AYY-VA, not ARRVA. Implemented on holly-test. | Star |
+| 14 Dec 2026 | Added HAI-AV-17 (lifelike realism: photoreal portrait and natural micro-motion), from Jon's 20:22 GMT feedback on the Tess avatar. Implemented in Tess's avatar (tess-stage); requested for Holly. | Star |
