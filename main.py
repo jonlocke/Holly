@@ -6157,6 +6157,48 @@ def _ask_bot_auto_events(bot: str, topic: str, turns: int, session_id: str, name
         _ask_bot_run_clear(session_id)
 
 
+def _ask_bot_rewrite_with_context(user: dict[str, Any] | None, bot: str, message: str, fallback: str) -> str:
+    """Rewrite Jon's request as a self-contained question using his recent conversation."""
+    history: list[dict[str, str]] = []
+    try:
+        user_id = str((user or {}).get("user_id") or "")
+        saved = _get_user_session(user_id) if user_id else None
+        for item in ((saved or {}).get("messages") or [])[-6:]:
+            if isinstance(item, dict) and item.get("role") in {"user", "assistant"}:
+                history.append({"role": item["role"], "content": str(item.get("content") or "")[:700]})
+    except Exception as exc:
+        logger.warning("Could not read context for Ask %s: %s", _ask_bot_display(bot), type(exc).__name__)
+    try:
+        base = OLLAMA_API_BASE.rstrip("/")
+        if base.endswith("/v1"):
+            base = base[:-3]
+        payload = json.dumps({
+            "target": bot,
+            "message": _holly_totp_redact(message),
+            "history": history,
+        }).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if OLLAMA_BEARER_TOKEN:
+            headers["Authorization"] = f"Bearer {OLLAMA_BEARER_TOKEN}"
+        req = urllib_request.Request(
+            _validate_outbound_http_url(base + "/v1/relay/rewrite"),
+            data=payload, headers=headers, method="POST",
+        )
+        with urllib_request.urlopen(req, timeout=60) as response:  # nosec B310 - validated URL
+            result = json.loads(response.read().decode("utf-8"))
+        question = result.get("question") if isinstance(result, dict) else None
+        if isinstance(question, str) and question.strip():
+            return question.strip()
+    except Exception as exc:
+        logger.warning("Ask %s rewrite failed: %s", _ask_bot_display(bot), type(exc).__name__)
+    if history:
+        context = "; ".join(
+            ("Jon: " if h["role"] == "user" else "Holly: ") + h["content"][:300] for h in history
+        )
+        return fallback + " Recent conversation for context: " + context
+    return fallback
+
+
 def _ask_bot_events(message: str, session_id: str, user: dict[str, Any] | None):
     """Return an event generator if this message is an Ask Sam, Ask Tess or Ask Helena request, else None."""
     snap = _ask_bot_session(session_id)
@@ -6247,6 +6289,9 @@ def _ask_bot_events(message: str, session_id: str, user: dict[str, Any] | None):
         if not text:
             yield say(f"What would you like me to say to {name}?")
             return
+        if target_bot in {"tess", "helena"} and not _verbatim and (current.get("rest") or "").strip():
+            yield {"type": "thinking", "content": f"Writing a question for {name}..." + chr(10)}
+            text = _ask_bot_rewrite_with_context(user, target_bot, message, text)
         ok, reply, new_id = False, "", conv_id
         for kind, value in _ask_bot_exchange(target_bot, text, conv_id, _ask_bot_status_text(target_bot)):
             if kind == "status":
